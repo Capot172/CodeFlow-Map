@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.vscode-test/
+*.vsix
+.copilot-map/
+
+# Secrets / environment
+.env
+.env.*
+*.pem
+*.key
+*.secret
+
+# Local planning/memory artifacts
+SESSION_PROMPT.md
+memories/
