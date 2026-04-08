@@ -18,23 +18,23 @@ const path = require('path');
 const os = require('os');
 
 const AGENTS = [
-    'codeflow-analyzer.md',
-    'codeflow-navigator.md',
-    'codeflow-debugger.md',
-    'codeflow-knowledge.md',
-    'codeflow-updater.md',
+    'codeflow-analyzer.agent.md',
+    'codeflow-navigator.agent.md',
+    'codeflow-debugger.agent.md',
+    'codeflow-knowledge.agent.md',
+    'codeflow-updater.agent.md',
 ];
 
 const COMMANDS = [
-    'codeflow-analyze.md',
-    'codeflow-context.md',
-    'codeflow-debug.md',
-    'codeflow-logs.md',
-    'codeflow-query.md',
-    'codeflow-session.md',
-    'codeflow-stats.md',
-    'codeflow-trace.md',
-    'codeflow-update.md',
+    'codeflow-analyze.prompt.md',
+    'codeflow-context.prompt.md',
+    'codeflow-debug.prompt.md',
+    'codeflow-logs.prompt.md',
+    'codeflow-query.prompt.md',
+    'codeflow-session.prompt.md',
+    'codeflow-stats.prompt.md',
+    'codeflow-trace.prompt.md',
+    'codeflow-update.prompt.md',
 ];
 
 function findPackageRoot() {
@@ -64,20 +64,20 @@ function installLocal(projectDir) {
     const packageRoot = findPackageRoot();
     const copilotDir = path.join(projectDir, '.github');
 
-    // Install agents as instruction files
-    const instructionsDir = path.join(copilotDir, 'instructions');
-    ensureDir(instructionsDir);
+    // Install agents into .github/agents/
+    const agentsDir = path.join(copilotDir, 'agents');
+    ensureDir(agentsDir);
 
     for (const agent of AGENTS) {
         const src = path.join(packageRoot, 'agents', agent);
-        const dest = path.join(instructionsDir, agent);
+        const dest = path.join(agentsDir, agent);
         if (fs.existsSync(src)) {
             copyFile(src, dest);
             console.log(`  Installed agent: ${agent}`);
         }
     }
 
-    // Install commands as prompt files
+    // Install commands into .github/prompts/
     const promptsDir = path.join(copilotDir, 'prompts');
     ensureDir(promptsDir);
 
@@ -110,15 +110,15 @@ function installGlobal() {
     // GitHub Copilot global instructions: ~/.github/copilot-instructions.md
     // and prompt files
     const globalGithub = path.join(homeDir, '.github');
-    const instructionsDir = path.join(globalGithub, 'instructions');
+    const agentsDir = path.join(globalGithub, 'agents');
     const promptsDir = path.join(globalGithub, 'prompts');
 
-    ensureDir(instructionsDir);
+    ensureDir(agentsDir);
     ensureDir(promptsDir);
 
     for (const agent of AGENTS) {
         const src = path.join(packageRoot, 'agents', agent);
-        const dest = path.join(instructionsDir, agent);
+        const dest = path.join(agentsDir, agent);
         if (fs.existsSync(src)) {
             copyFile(src, dest);
             console.log(`  Installed agent: ${agent}`);
