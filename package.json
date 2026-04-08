@@ -1,82 +1,41 @@
 {
     "name": "codeflow-map",
     "displayName": "CodeFlow Map",
-    "description": "Analyze codebases, map code flows to .md files, and link functions to their log statements — optimized for Copilot AI context.",
-    "version": "0.1.0",
-    "publisher": "codeflow-map",
-    "engines": {
-        "vscode": "^1.85.0"
+    "description": "Analyze codebases, map code flows to .md files, and link functions to their log statements — a portable Copilot skill optimized for AI context.",
+    "version": "0.2.0",
+    "license": "MIT",
+    "bin": {
+        "codeflow-map": "./dist/cli.js"
     },
-    "categories": [
-        "Other"
+    "main": "./dist/core/index.js",
+    "types": "./dist/core/index.d.ts",
+    "files": [
+        "dist/",
+        "agents/",
+        "commands/",
+        "bin/",
+        "README.md"
     ],
-    "activationEvents": [],
-    "main": "./dist/extension.js",
-    "contributes": {
-        "commands": [
-            {
-                "command": "codeflowMap.generate",
-                "title": "CodeFlow Map: Generate Code Flow Map"
-            },
-            {
-                "command": "codeflowMap.generateFlows",
-                "title": "CodeFlow Map: Generate Flows Only"
-            },
-            {
-                "command": "codeflowMap.generateLogs",
-                "title": "CodeFlow Map: Generate Log Map Only"
-            },
-            {
-                "command": "codeflowMap.clean",
-                "title": "CodeFlow Map: Clean Generated Files"
-            }
-        ],
-        "configuration": {
-            "title": "CodeFlow Map",
-            "properties": {
-                "codeflowMap.excludePatterns": {
-                    "type": "array",
-                    "default": [
-                        "**/node_modules/**",
-                        "**/dist/**",
-                        "**/build/**",
-                        "**/.git/**",
-                        "**/vendor/**",
-                        "**/__pycache__/**",
-                        "**/bin/**",
-                        "**/obj/**"
-                    ],
-                    "description": "Glob patterns to exclude from analysis."
-                },
-                "codeflowMap.customLogPatterns": {
-                    "type": "array",
-                    "default": [],
-                    "description": "Additional function names to treat as log statements (e.g. ['myLogger.trace', 'customLog'])."
-                },
-                "codeflowMap.maxDepth": {
-                    "type": "number",
-                    "default": 0,
-                    "description": "Maximum call-chain depth (0 = unlimited)."
-                }
-            }
-        }
+    "engines": {
+        "node": ">=18.0.0"
     },
     "scripts": {
-        "compile": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+        "compile": "esbuild src/cli.ts --bundle --outfile=dist/cli.js --format=cjs --platform=node --sourcemap --external:ts-morph --external:sql.js",
+        "compile:types": "tsc -p tsconfig.json",
         "watch": "npm run compile -- --watch",
-        "package": "vsce package",
+        "build": "npm run compile && npm run compile:types",
         "test": "tsc -p tsconfig.json --noEmit && node --import tsx --test src/test/**/*.test.ts",
         "lint": "eslint src/"
     },
     "devDependencies": {
         "@types/node": "^20.11.0",
-        "@types/vscode": "^1.85.0",
         "esbuild": "^0.20.0",
         "eslint": "^8.56.0",
         "tsx": "^4.7.0",
         "typescript": "^5.3.0"
     },
     "dependencies": {
+        "sql.js": "^1.11.0",
         "ts-morph": "^22.0.0"
     }
 }

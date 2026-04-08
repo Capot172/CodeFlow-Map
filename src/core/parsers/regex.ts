@@ -7,11 +7,6 @@ import {
     LogPattern,
 } from '../types';
 
-/**
- * Regex-based function patterns per language.
- * Each entry: [language, functionDefRegex, classMethodRegex?]
- * Capture group 1 = function name, group 2 (if exists) = class name
- */
 const FUNCTION_PATTERNS: Record<string, RegExp[]> = {
     python: [
         /^[ \t]*def\s+(\w+)\s*\(/gm,
@@ -43,7 +38,6 @@ const FUNCTION_PATTERNS: Record<string, RegExp[]> = {
     ],
 };
 
-/** Regex to find function calls: identifier followed by ( */
 const CALL_PATTERN = /\b(\w+(?:\.\w+)*)\s*\(/g;
 
 export class RegexParser implements ILanguageParser {
@@ -83,29 +77,24 @@ export class RegexParser implements ILanguageParser {
         const functions: FunctionInfo[] = [];
         const patterns = FUNCTION_PATTERNS[language] ?? FUNCTION_PATTERNS['c'] ?? [];
 
-        // Track class context for qualified names
         let currentClass = '';
 
-        // Find all function definitions
         for (const pattern of patterns) {
-            // Clone regex to reset lastIndex
             const regex = new RegExp(pattern.source, pattern.flags);
             let match: RegExpExecArray | null;
 
             while ((match = regex.exec(content)) !== null) {
                 const matchText = match[0];
-                // Check if this is a class declaration
                 if (/\bclass\s+/.test(matchText)) {
                     currentClass = match[1];
                     continue;
                 }
 
-                const name = match[2] ?? match[1]; // group 2 for Go method receiver, else group 1
+                const name = match[2] ?? match[1];
                 if (!name || name.length < 2) {
                     continue;
                 }
 
-                // Skip common keywords that might match
                 if (['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else'].includes(name)) {
                     continue;
                 }
@@ -114,14 +103,10 @@ export class RegexParser implements ILanguageParser {
                 const line = content.substring(0, startPos).split('\n').length;
                 const endLine = this.findFunctionEnd(lines, line - 1, language);
 
-                // Extract the function body
                 const bodyLines = lines.slice(line - 1, endLine);
                 const body = bodyLines.join('\n');
 
-                // Extract calls from body
                 const calls = this.extractCalls(body);
-
-                // Extract logs from body
                 const logs = this.extractLogs(bodyLines, line, filePath, logPatterns);
 
                 const qualifiedName = currentClass ? `${currentClass}.${name}` : name;
@@ -145,7 +130,6 @@ export class RegexParser implements ILanguageParser {
     }
 
     private findFunctionEnd(lines: string[], startIdx: number, language: string): number {
-        // Brace-based languages
         if (['java', 'kotlin', 'csharp', 'go', 'c', 'cpp', 'rust', 'swift', 'scala'].includes(language)) {
             let braceCount = 0;
             let foundOpen = false;
@@ -162,9 +146,7 @@ export class RegexParser implements ILanguageParser {
                     }
                 }
             }
-        }
-        // Indentation-based (Python)
-        else if (language === 'python') {
+        } else if (language === 'python') {
             const startIndent = lines[startIdx].search(/\S/);
             for (let i = startIdx + 1; i < lines.length; i++) {
                 const line = lines[i];
@@ -178,7 +160,6 @@ export class RegexParser implements ILanguageParser {
             }
         }
 
-        // Fallback: go 50 lines or end of file
         return Math.min(startIdx + 50, lines.length);
     }
 
@@ -188,7 +169,6 @@ export class RegexParser implements ILanguageParser {
         let match: RegExpExecArray | null;
         while ((match = regex.exec(body)) !== null) {
             const name = match[1];
-            // Filter out keywords and control flow
             if (!['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else', 'typeof', 'sizeof', 'throw'].includes(name)) {
                 calls.add(name);
             }
@@ -221,22 +201,12 @@ export class RegexParser implements ILanguageParser {
     }
 
     private isLikelyEntryPoint(name: string, declaration: string, language: string): boolean {
-        // main functions
         if (name === 'main') { return true; }
-
-        // Public/exported markers
         if (/\bpublic\b/.test(declaration)) { return true; }
         if (/\bexport\b/.test(declaration)) { return true; }
-
-        // Common entry point patterns
         if (/^(handle|on|process|execute|run|start|init|setup)\w*/i.test(name)) { return true; }
-
-        // Python: top-level defs without underscore prefix
         if (language === 'python' && !name.startsWith('_')) { return true; }
-
-        // Go: exported (capitalized)
         if (language === 'go' && /^[A-Z]/.test(name)) { return true; }
-
         return false;
     }
 }

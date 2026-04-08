@@ -1,7 +1,6 @@
 import * as path from 'path';
 import { CodeFlow, SymbolTable } from '../types';
 
-/** Emit the index.md file content */
 export function emitIndex(flows: CodeFlow[], symbolTable: SymbolTable, workspaceRoot: string): string {
     const lines: string[] = [
         '# CodeFlow Map',
@@ -28,7 +27,6 @@ export function emitIndex(flows: CodeFlow[], symbolTable: SymbolTable, workspace
     return lines.join('\n');
 }
 
-/** Emit a single flow .md file */
 export function emitFlow(flow: CodeFlow, workspaceRoot: string): string {
     const lines: string[] = [
         `# Flow: ${flow.name}`,
@@ -49,7 +47,6 @@ export function emitFlow(flow: CodeFlow, workspaceRoot: string): string {
         );
     }
 
-    // Add quick-reference: all unique functions in this flow with their signatures
     const uniqueFns = new Set<string>();
     uniqueFns.add(flow.entryPoint.qualifiedName);
     for (const edge of flow.chain) {
@@ -66,7 +63,6 @@ export function emitFlow(flow: CodeFlow, workspaceRoot: string): string {
     return lines.join('\n');
 }
 
-/** Emit log mapping for a set of files */
 export function emitLogMap(symbolTable: SymbolTable, workspaceRoot: string): Map<string, string> {
     const logFiles = new Map<string, string>();
 

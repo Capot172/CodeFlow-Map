@@ -1,12 +1,5 @@
 import { CodeFlow, SymbolTable, FunctionInfo } from '../types';
 
-/**
- * Generate a `.github/instructions/codeflow-map.instructions.md` file
- * that Copilot auto-loads for every file in the target project.
- *
- * This embeds the most important map data inline so Copilot has it
- * without the developer manually attaching anything.
- */
 export function emitCopilotInstructions(
     flows: CodeFlow[],
     symbolTable: SymbolTable,
@@ -24,9 +17,9 @@ export function emitCopilotInstructions(
         '',
     ];
 
-    // Section 1: Architecture overview — top entry points
+    // Section 1: Entry points
     lines.push('## Entry Points', '');
-    const topFlows = flows.slice(0, 50); // cap to keep token count sane
+    const topFlows = flows.slice(0, 50);
     if (topFlows.length > 0) {
         lines.push('| Entry Point | File | Chain Depth |');
         lines.push('|------------|------|-------------|');
@@ -42,7 +35,7 @@ export function emitCopilotInstructions(
     }
     lines.push('');
 
-    // Section 2: Key call chains (inline, compact)
+    // Section 2: Key call chains
     lines.push('## Key Call Chains', '');
     const significantFlows = flows
         .filter(f => f.chain.length > 0)
@@ -58,7 +51,7 @@ export function emitCopilotInstructions(
     }
     lines.push('');
 
-    // Section 3: Function → log summary (inline)
+    // Section 3: Log coverage
     lines.push('## Log Coverage', '');
     if (logSummary.length > 0) {
         lines.push('| File | Functions w/ Logs | Total Log Statements |');
@@ -77,7 +70,7 @@ export function emitCopilotInstructions(
     }
     lines.push('');
 
-    // Section 4: Detailed maps reference
+    // Section 4: References
     lines.push(
         '## Detailed Maps',
         '',
@@ -91,7 +84,6 @@ export function emitCopilotInstructions(
     return lines.join('\n');
 }
 
-/** Build a compact chain string like: handleOrder → validateCart → calculateTotal → applyDiscount */
 function buildCompactChain(flow: CodeFlow): string {
     const seen = new Set<string>();
     const names: string[] = [flow.entryPoint.name];
@@ -100,7 +92,6 @@ function buildCompactChain(flow: CodeFlow): string {
     for (const edge of flow.chain) {
         if (!seen.has(edge.callee)) {
             seen.add(edge.callee);
-            // Use short name for readability
             const shortName = edge.callee.includes('.')
                 ? edge.callee.substring(edge.callee.lastIndexOf('.') + 1)
                 : edge.callee;
@@ -120,7 +111,6 @@ function shortenPath(filePath: string): string {
     return parts.slice(-2).join('/');
 }
 
-/** Build the log summary data needed by the instructions emitter */
 export function buildLogSummary(
     symbolTable: SymbolTable
 ): { file: string; fnCount: number; logCount: number }[] {

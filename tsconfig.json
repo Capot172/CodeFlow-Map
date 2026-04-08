@@ -18,11 +18,12 @@
         "moduleResolution": "node"
     },
     "include": [
-        "src/**/*"
+        "src/core/**/*",
+        "src/cli.ts"
     ],
     "exclude": [
         "node_modules",
         "dist",
-        ".vscode-test"
+        "test"
     ]
 }

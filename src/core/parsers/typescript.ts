@@ -37,7 +37,6 @@ export class TypeScriptParser implements ILanguageParser {
     }
 
     async parseFile(filePath: string, content: string, logPatterns: LogPattern[]): Promise<ParsedFile> {
-        // Add or update the file in the in-memory project
         let sourceFile = this.project.getSourceFile(filePath);
         if (sourceFile) {
             sourceFile.replaceWithText(content);
@@ -63,7 +62,6 @@ export class TypeScriptParser implements ILanguageParser {
     ): FunctionInfo[] {
         const functions: FunctionInfo[] = [];
 
-        // Top-level function declarations
         for (const fn of sourceFile.getFunctions()) {
             const info = this.processFunctionLike(fn, filePath, logPatterns, '');
             if (info) {
@@ -71,7 +69,6 @@ export class TypeScriptParser implements ILanguageParser {
             }
         }
 
-        // Class methods
         for (const cls of sourceFile.getClasses()) {
             const className = cls.getName() ?? '<anonymous>';
             for (const method of cls.getMethods()) {
@@ -80,7 +77,6 @@ export class TypeScriptParser implements ILanguageParser {
                     functions.push(info);
                 }
             }
-            // Also grab constructor
             const ctor = cls.getConstructors()[0];
             if (ctor) {
                 const info = this.processFunctionLike(ctor, filePath, logPatterns, className, 'constructor');
@@ -90,7 +86,6 @@ export class TypeScriptParser implements ILanguageParser {
             }
         }
 
-        // Variable-assigned arrow/function expressions (const handler = () => { ... })
         for (const varStmt of sourceFile.getVariableStatements()) {
             for (const decl of varStmt.getDeclarations()) {
                 const init = decl.getInitializer();
@@ -104,7 +99,6 @@ export class TypeScriptParser implements ILanguageParser {
             }
         }
 
-        // Exported default function expressions
         const defaultExport = sourceFile.getDefaultExportSymbol();
         if (defaultExport) {
             const decl = defaultExport.getValueDeclaration();
@@ -125,7 +119,6 @@ export class TypeScriptParser implements ILanguageParser {
             }
         }
 
-        // Mark exported functions as entry points
         for (const fn of functions) {
             if (!fn.isEntryPoint) {
                 fn.isEntryPoint = this.isExported(sourceFile, fn.name);
@@ -155,7 +148,6 @@ export class TypeScriptParser implements ILanguageParser {
         const endLine = node.getEndLineNumber();
         const qualifiedName = className ? `${className}.${name}` : name;
 
-        // Build signature
         let signature = qualifiedName + '(';
         if (Node.isFunctionDeclaration(node) || Node.isMethodDeclaration(node)) {
             signature += node.getParameters().map(p => {
@@ -171,10 +163,7 @@ export class TypeScriptParser implements ILanguageParser {
             signature += ')';
         }
 
-        // Extract function calls
         const calls = this.extractCalls(node);
-
-        // Extract log statements
         const logs = this.extractLogs(node, filePath, logPatterns);
 
         return {
@@ -227,9 +216,6 @@ export class TypeScriptParser implements ILanguageParser {
             if (Node.isCallExpression(descendant)) {
                 const expr = descendant.getExpression();
                 const text = expr.getText();
-                // Simplify: take the last identifier in a chain
-                // e.g. this.service.doThing() → service.doThing
-                // e.g. helper() → helper
                 const simplified = text
                     .replace(/^this\./, '')
                     .replace(/^self\./, '');
@@ -247,7 +233,6 @@ export class TypeScriptParser implements ILanguageParser {
                 const line = descendant.getStartLineNumber();
                 for (const pattern of logPatterns) {
                     if (pattern.pattern.test(text)) {
-                        // Get the full statement text, trimmed
                         const logText = text.length > 200 ? text.substring(0, 200) + '...' : text;
                         logs.push({
                             line,
@@ -255,7 +240,7 @@ export class TypeScriptParser implements ILanguageParser {
                             level: pattern.level,
                             filePath,
                         });
-                        break; // Only match first pattern
+                        break;
                     }
                 }
             }
@@ -264,7 +249,6 @@ export class TypeScriptParser implements ILanguageParser {
     }
 
     private isExported(sourceFile: SourceFile, name: string): boolean {
-        // Check if the name appears in exports
         const exportedDeclarations = sourceFile.getExportedDeclarations();
         for (const [exportName] of exportedDeclarations) {
             if (exportName === name) {

@@ -74,10 +74,37 @@ export interface ILanguageParser {
     parseFile(filePath: string, content: string, logPatterns: LogPattern[]): Promise<ParsedFile>;
 }
 
-/** Extension configuration from VS Code settings + config.json */
+/** Extension configuration — portable, no vscode dependency */
 export interface CodeFlowConfig {
     excludePatterns: string[];
     customLogPatterns: string[];
     maxDepth: number;
     workspaceRoot: string;
+}
+
+/** Progress callback — replaces vscode.Progress */
+export interface ProgressReporter {
+    report(message: string, increment?: number): void;
+}
+
+/** Cancellation check — replaces vscode.CancellationToken */
+export interface CancellationToken {
+    isCancellationRequested: boolean;
+}
+
+/** Pipeline result */
+export interface PipelineResult {
+    flowCount: number;
+    fileCount: number;
+    functionCount: number;
+    /** Facts mined into knowledge graph (0 if memory disabled) */
+    factCount: number;
+    /** Log statements indexed (0 if memory disabled) */
+    logCount: number;
+}
+
+/** Pipeline options */
+export interface PipelineOptions {
+    flowsOnly?: boolean;
+    logsOnly?: boolean;
 }

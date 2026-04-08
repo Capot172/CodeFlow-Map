@@ -1,6 +1,5 @@
 import { LogLevel, LogPattern } from '../types';
 
-/** Built-in log patterns for all supported languages */
 export const BUILTIN_LOG_PATTERNS: LogPattern[] = [
     // JavaScript/TypeScript
     { pattern: /\bconsole\s*\.\s*log\b/, level: 'info', source: 'builtin' },
@@ -10,7 +9,7 @@ export const BUILTIN_LOG_PATTERNS: LogPattern[] = [
     { pattern: /\bconsole\s*\.\s*debug\b/, level: 'debug', source: 'builtin' },
     { pattern: /\bconsole\s*\.\s*trace\b/, level: 'trace', source: 'builtin' },
 
-    // Generic logger. (Winston, Bunyan, Pino, Log4j, SLF4J, Python logging, etc.)
+    // Generic logger
     { pattern: /\blogger\s*\.\s*info\b/, level: 'info', source: 'builtin' },
     { pattern: /\blogger\s*\.\s*warn(?:ing)?\b/, level: 'warn', source: 'builtin' },
     { pattern: /\blogger\s*\.\s*error\b/, level: 'error', source: 'builtin' },
@@ -19,7 +18,7 @@ export const BUILTIN_LOG_PATTERNS: LogPattern[] = [
     { pattern: /\blogger\s*\.\s*fatal\b/, level: 'error', source: 'builtin' },
     { pattern: /\blogger\s*\.\s*verbose\b/, level: 'debug', source: 'builtin' },
 
-    // logging.* (Python)
+    // Python logging
     { pattern: /\blogging\s*\.\s*info\b/, level: 'info', source: 'builtin' },
     { pattern: /\blogging\s*\.\s*warning\b/, level: 'warn', source: 'builtin' },
     { pattern: /\blogging\s*\.\s*error\b/, level: 'error', source: 'builtin' },
@@ -50,7 +49,7 @@ export const BUILTIN_LOG_PATTERNS: LogPattern[] = [
     { pattern: /\bslog\s*\.\s*Error\b/, level: 'error', source: 'builtin' },
     { pattern: /\bslog\s*\.\s*Debug\b/, level: 'debug', source: 'builtin' },
 
-    // C/C++ printf family
+    // C/C++ printf
     { pattern: /\bprintf\s*\(/, level: 'info', source: 'builtin' },
     { pattern: /\bfprintf\s*\(\s*stderr\b/, level: 'error', source: 'builtin' },
 
@@ -67,17 +66,15 @@ export const BUILTIN_LOG_PATTERNS: LogPattern[] = [
     { pattern: /\b_logger\s*\.\s*LogError\b/, level: 'error', source: 'builtin' },
     { pattern: /\b_logger\s*\.\s*LogDebug\b/, level: 'debug', source: 'builtin' },
 
-    // NLog / Serilog pattern
+    // NLog / Serilog
     { pattern: /\bLog\s*\.\s*Information\b/, level: 'info', source: 'builtin' },
     { pattern: /\bLog\s*\.\s*Warning\b/, level: 'warn', source: 'builtin' },
     { pattern: /\bLog\s*\.\s*Error\b/, level: 'error', source: 'builtin' },
     { pattern: /\bLog\s*\.\s*Debug\b/, level: 'debug', source: 'builtin' },
 ];
 
-/** Convert user-provided custom pattern strings into LogPattern objects */
 export function buildCustomPatterns(patternStrings: string[]): LogPattern[] {
     return patternStrings.map((p) => {
-        // Escape the string for regex use, then create a word-boundary pattern
         const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         return {
             pattern: new RegExp(`\\b${escaped}\\b`),
@@ -87,11 +84,6 @@ export function buildCustomPatterns(patternStrings: string[]): LogPattern[] {
     });
 }
 
-/**
- * Auto-discover project-local logger utilities.
- * Scans for files matching logger/logging/log_util patterns,
- * extracts exported function names, and creates patterns for them.
- */
 export function buildAutoDiscoveredPatterns(exportedNames: string[]): LogPattern[] {
     return exportedNames.map((name) => ({
         pattern: new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`),

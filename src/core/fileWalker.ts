@@ -59,7 +59,6 @@ function extToLanguage(ext: string): string {
 /** Check if a path component matches exclude patterns */
 function matchesGlob(relativePath: string, patterns: string[]): boolean {
     for (const pattern of patterns) {
-        // Simple glob matching: convert glob to regex
         const regexStr = pattern
             .replace(/\*\*/g, '<<<GLOBSTAR>>>')
             .replace(/\*/g, '[^/\\\\]*')
@@ -86,7 +85,7 @@ export async function walkDirectory(config: CodeFlowConfig): Promise<WalkedFile[
         try {
             entries = await fs.promises.readdir(dir, { withFileTypes: true });
         } catch {
-            return; // skip unreadable dirs
+            return;
         }
 
         for (const entry of entries) {
@@ -94,6 +93,9 @@ export async function walkDirectory(config: CodeFlowConfig): Promise<WalkedFile[
             const relativePath = path.relative(root, fullPath).replace(/\\/g, '/');
 
             if (entry.isDirectory()) {
+                if (entry.name.startsWith('.')) {
+                    continue;
+                }
                 if (ALWAYS_IGNORE.has(entry.name)) {
                     continue;
                 }

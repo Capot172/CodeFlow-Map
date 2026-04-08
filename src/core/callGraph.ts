@@ -8,7 +8,6 @@ export function buildSymbolTable(parsedFiles: ParsedFile[]): SymbolTable {
     for (const file of parsedFiles) {
         files.set(file.filePath, file);
         for (const fn of file.functions) {
-            // Use qualified name as key; handle collisions with file prefix
             const key = functions.has(fn.qualifiedName)
                 ? `${shortenPath(fn.filePath)}::${fn.qualifiedName}`
                 : fn.qualifiedName;
@@ -23,9 +22,8 @@ export function buildSymbolTable(parsedFiles: ParsedFile[]): SymbolTable {
 /** Resolve call graph and extract code flows starting from entry points */
 export function resolveFlows(symbolTable: SymbolTable, maxDepth: number): CodeFlow[] {
     const flows: CodeFlow[] = [];
-    const depthLimit = maxDepth > 0 ? maxDepth : 100; // safety cap
+    const depthLimit = maxDepth > 0 ? maxDepth : 100;
 
-    // Find all entry points
     const entryPoints = Array.from(symbolTable.functions.values()).filter(fn => fn.isEntryPoint);
 
     for (const entry of entryPoints) {
@@ -45,7 +43,6 @@ export function resolveFlows(symbolTable: SymbolTable, maxDepth: number): CodeFl
     return flows;
 }
 
-/** Recursively trace calls from a function */
 function traceCallChain(
     fn: FunctionInfo,
     symbolTable: SymbolTable,
@@ -75,26 +72,21 @@ function traceCallChain(
     }
 }
 
-/** Try to resolve a call expression to a known function in the symbol table */
 function resolveCallee(callName: string, symbolTable: SymbolTable): FunctionInfo | undefined {
-    // Direct match
     if (symbolTable.functions.has(callName)) {
         return symbolTable.functions.get(callName);
     }
 
-    // Try just the last segment (e.g., "service.doThing" → "doThing")
     const lastDot = callName.lastIndexOf('.');
     if (lastDot >= 0) {
         const shortName = callName.substring(lastDot + 1);
-        // Find a function with this short name
-        for (const [key, fn] of symbolTable.functions) {
+        for (const [, fn] of symbolTable.functions) {
             if (fn.name === shortName) {
                 return fn;
             }
         }
     }
 
-    // Try matching qualified names that end with the call name
     for (const [key, fn] of symbolTable.functions) {
         if (key.endsWith(callName) || key.endsWith(`.${callName}`)) {
             return fn;
@@ -104,7 +96,6 @@ function resolveCallee(callName: string, symbolTable: SymbolTable): FunctionInfo
     return undefined;
 }
 
-/** Shorten a file path for display: take last 2 segments */
 function shortenPath(filePath: string): string {
     const parts = filePath.replace(/\\/g, '/').split('/');
     return parts.slice(-2).join('/');
