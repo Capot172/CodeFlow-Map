@@ -18,9 +18,6 @@ import { BUILTIN_LOG_PATTERNS, buildCustomPatterns, buildAutoDiscoveredPatterns 
 import { TypeScriptParser } from './parsers/typescript';
 import { RegexParser } from './parsers/regex';
 import { discoverLoggerUtils } from './loggerDiscovery';
-import { MemoryStore } from './memory/store';
-import { KnowledgeGraph } from './memory/knowledge';
-import { MemoryLayers } from './memory/layers';
 
 const OUTPUT_DIR = '.copilot-map';
 
@@ -77,9 +74,11 @@ export async function runPipeline(
         ...buildAutoDiscoveredPatterns(discoveredLoggerNames),
     ];
 
-    // Step 4: Parse all files
+    // Step 4: Parse all files (or use pre-parsed data from Copilot agent)
     progress.report('Parsing files...', 10);
-    const parsedFiles = await parseAllFiles(files, logPatterns, progress, token);
+    const parsedFiles = options.parsedData && options.parsedData.length > 0
+        ? options.parsedData
+        : await parseAllFiles(files, logPatterns, progress, token);
     if (token.isCancellationRequested) { throw new Error('Cancelled'); }
 
     // Step 5: Build symbol table
@@ -103,6 +102,18 @@ export async function runPipeline(
         progress.report(`Writing ${flows.length} flow maps...`, 10);
         const indexContent = emitIndex(flows, symbolTable, workspaceRoot);
         await fs.promises.writeFile(path.join(outputDir, 'index.md'), indexContent, 'utf-8');
+
+        // Clean stale flow files before writing new ones
+        const flowsDir = path.join(outputDir, 'flows');
+        try {
+            const existing = await fs.promises.readdir(flowsDir);
+            const newFlowFiles = new Set(flows.map(f => sanitizeFileName(f.name) + '.md'));
+            for (const file of existing) {
+                if (file.endsWith('.md') && !newFlowFiles.has(file)) {
+                    await fs.promises.unlink(path.join(flowsDir, file));
+                }
+            }
+        } catch { /* flowsDir doesn't exist yet — fine */ }
 
         for (const flow of flows) {
             const flowContent = emitFlow(flow, workspaceRoot);
@@ -150,53 +161,86 @@ export async function runPipeline(
         'utf-8'
     );
 
-    // Step 11: Memory layer — ingest into SQLite knowledge store
-    let factCount = 0;
+    // Step 11: Generate context.md directly from analysis data
     let logCount = 0;
     try {
-        progress.report('Building knowledge store...', 5);
-        const dbPath = path.join(outputDir, 'knowledge.db');
-        const store = await MemoryStore.open(dbPath);
-        const db = store.getDatabase();
+        progress.report('Generating context...', 5);
+        for (const fn of symbolTable.functions.values()) {
+            logCount += fn.logs.length;
+        }
 
-        // Prune deleted files (temporal close)
-        const existingPaths = new Set(files.map(f => f.absolutePath));
-        store.pruneDeletedFiles(existingPaths);
-
-        // Ingest all parsed data
-        store.ingestAnalysis(symbolTable, flows);
-
-        // Mine knowledge graph from analysis
-        const kg = new KnowledgeGraph(db);
-        factCount = kg.mineFromAnalysis(symbolTable, flows);
-
-        // Count logs
-        logCount = store.getLogCount();
-
-        // Generate context stack (L0 + L1) as .md file
-        progress.report('Generating context layers...', 5);
         const projectName = path.basename(workspaceRoot);
-        const layers = new MemoryLayers(store, db, projectName);
-        const contextStack = layers.generateContextStack();
+        const languages = new Map<string, number>();
+        for (const pf of symbolTable.files.values()) {
+            languages.set(pf.language, (languages.get(pf.language) ?? 0) + pf.functions.length);
+        }
+
+        const ctxLines: string[] = [
+            `# ${projectName} — CodeFlow Context`,
+            '',
+            '| Metric | Value |',
+            '|--------|-------|',
+            `| Files | ${files.length} |`,
+            `| Functions | ${symbolTable.functions.size} |`,
+            `| Entry Points | ${flows.length} |`,
+            `| Languages | ${Array.from(languages.keys()).join(', ') || 'unknown'} |`,
+            `| Logs | ${logCount} |`,
+            '',
+        ];
+
+        // Top flows by call depth
+        const topFlows = [...flows]
+            .sort((a, b) => b.chain.length - a.chain.length)
+            .slice(0, 12);
+
+        if (topFlows.length > 0) {
+            ctxLines.push('## Top Entry Points', '');
+            for (const flow of topFlows) {
+                const callees = flow.chain
+                    .map(e => (e.callee.includes('.') ? e.callee.split('.').pop()! : e.callee));
+                const unique = [...new Set(callees)];
+                const chain = unique.slice(0, 5).join(' → ');
+                const suffix = unique.length > 5 ? ` (+${unique.length - 5})` : '';
+                const fnLogs = flow.entryPoint.logs.length;
+                const logTag = fnLogs > 0 ? ` [${fnLogs} logs]` : '';
+                ctxLines.push(`- **${flow.name}** → ${chain}${suffix}${logTag}`);
+            }
+            ctxLines.push('');
+        }
+
+        // Module breakdown
+        const modules = new Map<string, { fns: number; logs: number }>();
+        for (const fn of symbolTable.functions.values()) {
+            const rel = path.relative(workspaceRoot, fn.filePath).replace(/\\/g, '/');
+            const mod = rel.includes('/') ? rel.split('/').slice(0, -1).join('/') : '(root)';
+            const entry = modules.get(mod) ?? { fns: 0, logs: 0 };
+            entry.fns++;
+            entry.logs += fn.logs.length;
+            modules.set(mod, entry);
+        }
+
+        if (modules.size > 1) {
+            ctxLines.push('## Modules', '');
+            const sorted = [...modules.entries()].sort((a, b) => b[1].fns - a[1].fns).slice(0, 15);
+            for (const [mod, data] of sorted) {
+                ctxLines.push(`- \`${mod}/\` — ${data.fns} functions, ${data.logs} logs`);
+            }
+            ctxLines.push('');
+        }
+
         await fs.promises.writeFile(
             path.join(outputDir, 'context.md'),
-            contextStack,
+            ctxLines.join('\n'),
             'utf-8'
         );
-
-        // Save and close
-        store.save();
-        store.close();
     } catch (err) {
-        // Memory layer is non-fatal — log and continue
-        progress.report(`Knowledge store: ${err instanceof Error ? err.message : 'failed'}`, 0);
+        progress.report(`Context generation: ${err instanceof Error ? err.message : 'failed'}`, 0);
     }
 
     return {
         flowCount,
         fileCount: files.length,
         functionCount: symbolTable.functions.size,
-        factCount,
         logCount,
     };
 }
@@ -221,6 +265,8 @@ async function parseAllFiles(
         }
     }
 
+    const fallback = regexParser;
+
     const results: ParsedFile[] = [];
     const total = files.length;
     let processed = 0;
@@ -228,7 +274,7 @@ async function parseAllFiles(
     for (const file of files) {
         if (token.isCancellationRequested) { break; }
 
-        const parser = parsers.get(file.language) ?? regexParser;
+        const parser = parsers.get(file.language) ?? fallback;
         try {
             const content = await fs.promises.readFile(file.absolutePath, 'utf-8');
             const parsed = await parser.parseFile(file.absolutePath, content, logPatterns);

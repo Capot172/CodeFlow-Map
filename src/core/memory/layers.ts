@@ -1,11 +1,11 @@
 /**
- * MemoryLayers — Tiered context generation for Copilot consumption.
- * Adapted from MemPalace's L0-L3 layer architecture.
+ * MemoryLayers — Tiered context generation from session memory.
+ * Inspired by MemPalace's L0-L3 layer architecture.
  *
- * L0 (~100 tokens): Project identity — name, languages, stats
- * L1 (~800 tokens): Critical flows — top entry points, call density, log coverage
- * L2 (on-demand):   Module summaries — per-module function/call/log breakdown
- * L3 (full search):  Query-driven — search functions, trace calls, find logs
+ * L0 (~100 tokens): Identity — project name, session count, memory stats
+ * L1 (~800 tokens): Essential story — top memories by importance
+ * L2 (on-demand):   Filtered — by wing (project) or room (topic)
+ * L3 (full search):  Text search across all memories
  *
  * Each layer outputs compact Markdown optimized for AI context windows.
  */
@@ -20,7 +20,6 @@ export interface LayerOutput {
     tokenEstimate: number;
 }
 
-/** Rough token estimation: ~4 chars per token */
 function estimateTokens(text: string): number {
     return Math.ceil(text.length / 4);
 }
@@ -37,152 +36,102 @@ export class MemoryLayers {
     }
 
     /**
-     * L0 — Project Identity (~100 tokens, always loaded)
-     * Quick snapshot: what is this project, key stats
+     * L0 — Identity (~100 tokens, always loaded)
+     * Quick snapshot: what project is this, how many sessions/memories
      */
     generateL0(): LayerOutput {
         const stats = this.store.getStats();
-        const langs = this.store.getLanguageBreakdown();
-        const langStr = Array.from(langs.entries())
-            .map(([l, c]) => `${l}(${c})`)
-            .join(', ');
 
         const content = [
             `# ${this.projectName}`,
-            `${stats.fileCount} files | ${stats.functionCount} functions | ${stats.entryPointCount} entry points | ${stats.flowCount} flows`,
-            `Languages: ${langStr || 'unknown'}`,
-            `Call edges: ${stats.callEdgeCount} | Logs: ${stats.logCount} | Facts: ${stats.factCount}`,
-        ].join('\n');
+            `${stats.sessionCount} sessions | ${stats.memoryCount} memories | ${stats.entityCount} entities | ${stats.tripleCount} facts`,
+            stats.rooms.length > 0 ? `Rooms: ${stats.rooms.join(', ')}` : '',
+            stats.wings.length > 0 ? `Wings: ${stats.wings.join(', ')}` : '',
+        ].filter(Boolean).join('\n');
 
         return { layer: 'L0', content, tokenEstimate: estimateTokens(content) };
     }
 
     /**
-     * L1 — Critical Flows (~800 tokens, auto-generated summary)
-     * Top entry points with their first-level callees + log density.
-     * Equivalent to MemPalace's "essential story" — the 15 most important drawers.
+     * L1 — Essential Story (~800 tokens, auto-generated)
+     * Top memories by importance — the most critical findings, decisions, patterns.
+     * Like MemPalace L1: the 15 most important "drawers".
      */
     generateL1(maxEntries: number = 15): LayerOutput {
-        const entryPoints = this.store.getEntryPoints();
+        const memories = this.store.getTopMemories(maxEntries);
 
-        // Score entry points by downstream complexity
-        const scored = entryPoints.map(ep => {
-            const callees = this.store.getCallees(ep.qualifiedName);
-            const logs = this.store.getLogsByFunction(ep.qualifiedName);
-            // Score = callees + log statements (weighted)
-            const score = callees.length * 2 + logs.length;
-            return { ep, callees, logs, score };
-        });
-
-        scored.sort((a, b) => b.score - a.score);
-        const top = scored.slice(0, maxEntries);
-
-        const lines: string[] = ['# Critical Flows', ''];
-
-        for (const { ep, callees, logs } of top) {
-            const calleeNames = callees.slice(0, 5).map(c => c.name).join(', ');
-            const more = callees.length > 5 ? ` +${callees.length - 5} more` : '';
-            const logInfo = logs.length > 0 ? ` | ${logs.length} logs` : '';
-
-            lines.push(`## ${ep.name}`);
-            lines.push(`\`${ep.signature}\` — ${ep.filePath}:${ep.line}`);
-            if (callees.length > 0) {
-                lines.push(`→ ${calleeNames}${more}${logInfo}`);
-            } else {
-                lines.push(`→ (leaf function)${logInfo}`);
-            }
-            lines.push('');
+        if (memories.length === 0) {
+            const content = '# Memory Bank\nNo memories yet. Sessions will accumulate here.';
+            return { layer: 'L1', content, tokenEstimate: estimateTokens(content) };
         }
 
-        // Append module dependency overview
-        const modules = this.getModuleDependencies();
-        if (modules.length > 0) {
-            lines.push('## Module Dependencies');
-            for (const { module, dependsOn } of modules.slice(0, 10)) {
-                lines.push(`- ${module} → ${dependsOn.join(', ')}`);
+        // Group by room for readability (like MemPalace groups by room)
+        const byRoom = new Map<string, typeof memories>();
+        for (const mem of memories) {
+            const existing = byRoom.get(mem.room) ?? [];
+            existing.push(mem);
+            byRoom.set(mem.room, existing);
+        }
+
+        const lines: string[] = ['# Essential Story', ''];
+        let totalLen = 0;
+        const MAX_CHARS = 3200; // ~800 tokens
+
+        for (const [room, entries] of byRoom) {
+            const roomLine = `\n[${room}]`;
+            lines.push(roomLine);
+            totalLen += roomLine.length;
+
+            for (const mem of entries) {
+                const snippet = mem.content.replace(/\n/g, ' ').trim();
+                const truncated = snippet.length > 200 ? snippet.slice(0, 197) + '...' : snippet;
+                const entryLine = `  - ${truncated}`;
+
+                if (totalLen + entryLine.length > MAX_CHARS) {
+                    lines.push('  ... (more in L3 search)');
+                    const content = lines.join('\n');
+                    return { layer: 'L1', content, tokenEstimate: estimateTokens(content) };
+                }
+
+                lines.push(entryLine);
+                totalLen += entryLine.length;
             }
-            lines.push('');
+        }
+
+        // Append recent sessions
+        const sessions = this.store.getSessions(5);
+        if (sessions.length > 0) {
+            lines.push('', '## Recent Sessions');
+            for (const s of sessions) {
+                const date = s.startedAt.split('T')[0];
+                lines.push(`- session-${s.id} (${date}): ${s.summary}`);
+            }
         }
 
         const content = lines.join('\n');
-        // Truncate to ~3200 chars (~800 tokens) like MemPalace L1
         const truncated = content.length > 3200 ? content.slice(0, 3200) + '\n...(truncated)' : content;
-
         return { layer: 'L1', content: truncated, tokenEstimate: estimateTokens(truncated) };
     }
 
     /**
-     * L2 — Module Summaries (on-demand, per module or file)
-     * Deeper dive into a specific part of the codebase.
+     * L2 — On-Demand (filtered by wing/room)
+     * Deeper dive into a specific project or topic.
      */
-    generateL2(moduleOrFile: string): LayerOutput {
-        const lines: string[] = [`# Module: ${moduleOrFile}`, ''];
+    generateL2(wing?: string, room?: string): LayerOutput {
+        const memories = this.store.getMemories({ wing, room, limit: 20 });
 
-        // Check if it's a file path
-        const funcs = this.store.getFunctionsByFile(moduleOrFile);
-        if (funcs.length > 0) {
-            // File-level summary
-            lines.push(`| Function | Line | Entry? | Calls | Logs |`);
-            lines.push(`|----------|------|--------|-------|------|`);
-            for (const fn of funcs) {
-                const callees = this.store.getCallees(fn.qualifiedName);
-                const logs = this.store.getLogsByFunction(fn.qualifiedName);
-                lines.push(
-                    `| ${fn.name} | ${fn.line} | ${fn.isEntryPoint ? '✓' : ''} | ${callees.length} | ${logs.length} |`
-                );
-            }
-            lines.push('');
+        const filterLabel = [wing && `wing=${wing}`, room && `room=${room}`].filter(Boolean).join(', ');
 
-            // Show call relationships
-            lines.push('## Call Graph');
-            for (const fn of funcs) {
-                const callees = this.store.getCallees(fn.qualifiedName);
-                if (callees.length > 0) {
-                    lines.push(`- ${fn.name} → ${callees.map(c => c.name).join(', ')}`);
-                }
-            }
+        if (memories.length === 0) {
+            const content = `No memories found for ${filterLabel || 'filter'}.`;
+            return { layer: 'L2', content, tokenEstimate: estimateTokens(content) };
+        }
 
-            // Show logs
-            const allLogs = funcs.flatMap(fn =>
-                this.store.getLogsByFunction(fn.qualifiedName).map(l => ({ fn: fn.name, ...l }))
-            );
-            if (allLogs.length > 0) {
-                lines.push('', '## Log Statements');
-                for (const log of allLogs.slice(0, 20)) {
-                    lines.push(`- \`${log.fn}\` L${log.line} [${log.level}] ${log.text.slice(0, 80)}`);
-                }
-            }
-        } else {
-            // Module-level summary — find all functions in this module via knowledge graph
-            const facts = this.kg.query({ object: moduleOrFile, predicate: 'belongs_to_module' });
-            if (facts.length === 0) {
-                return { layer: 'L2', content: `No data found for "${moduleOrFile}"`, tokenEstimate: 10 };
-            }
-
-            const funcNames = facts.map(f => f.subject);
-            lines.push(`${funcNames.length} functions in module`, '');
-            lines.push('| Function | Entry? | Calls Out | Called By | Logs |');
-            lines.push('|----------|--------|-----------|-----------|------|');
-
-            for (const name of funcNames.slice(0, 30)) {
-                const fn = this.store.getFunction(name);
-                if (!fn) continue;
-                const callees = this.store.getCallees(name);
-                const callers = this.store.getCallers(name);
-                const logs = this.store.getLogsByFunction(name);
-                lines.push(
-                    `| ${fn.name} | ${fn.isEntryPoint ? '✓' : ''} | ${callees.length} | ${callers.length} | ${logs.length} |`
-                );
-            }
-
-            // Module dependencies
-            const deps = this.kg.query({ subject: moduleOrFile, predicate: 'depends_on' });
-            if (deps.length > 0) {
-                lines.push('', '## Dependencies');
-                for (const dep of deps) {
-                    lines.push(`- → ${dep.object}`);
-                }
-            }
+        const lines = [`## L2 — ${filterLabel} (${memories.length} memories)`, ''];
+        for (const mem of memories) {
+            const snippet = mem.content.replace(/\n/g, ' ').trim();
+            const truncated = snippet.length > 300 ? snippet.slice(0, 297) + '...' : snippet;
+            lines.push(`  [${mem.room}] ${truncated}`);
         }
 
         const content = lines.join('\n');
@@ -190,96 +139,23 @@ export class MemoryLayers {
     }
 
     /**
-     * L3 — Full Search (query-driven, unlimited)
-     * Deep search across the knowledge store: trace call chains,
-     * find functions by log text, get full histories.
+     * L3 — Deep Search (text search across all memories)
+     * Full text search — like MemPalace's semantic search but using LIKE.
      */
-    generateL3(query: string, queryType: L3QueryType = 'search'): LayerOutput {
-        const lines: string[] = [];
+    generateL3(query: string): LayerOutput {
+        const memories = this.store.searchMemories(query, 20);
 
-        switch (queryType) {
-            case 'search': {
-                // Search functions by name
-                lines.push(`# Search: "${query}"`, '');
-                const matches = this.searchFunctions(query);
-                if (matches.length === 0) {
-                    lines.push('No matching functions found.');
-                } else {
-                    for (const fn of matches.slice(0, 20)) {
-                        const callees = this.store.getCallees(fn.qualifiedName);
-                        const callers = this.store.getCallers(fn.qualifiedName);
-                        lines.push(`## ${fn.qualifiedName}`);
-                        lines.push(`\`${fn.signature}\` — ${fn.filePath}:${fn.line}`);
-                        lines.push(`Confidence: ${fn.parserConfidence} | Entry: ${fn.isEntryPoint}`);
-                        if (callers.length) lines.push(`← Called by: ${callers.map(c => c.name).join(', ')}`);
-                        if (callees.length) lines.push(`→ Calls: ${callees.map(c => c.name).join(', ')}`);
-                        lines.push('');
-                    }
-                }
-                break;
-            }
+        if (memories.length === 0) {
+            const content = `No memories matching "${query}".`;
+            return { layer: 'L3', content, tokenEstimate: estimateTokens(content) };
+        }
 
-            case 'trace': {
-                // Trace full call chain from a function
-                lines.push(`# Trace: ${query}`, '');
-                const chain = this.traceCallChain(query, 10);
-                if (chain.length === 0) {
-                    lines.push('Function not found or has no callees.');
-                } else {
-                    for (const { depth, fn } of chain) {
-                        const indent = '  '.repeat(depth);
-                        const logs = this.store.getLogsByFunction(fn.qualifiedName);
-                        const logTag = logs.length > 0 ? ` [${logs.length} logs]` : '';
-                        lines.push(`${indent}→ ${fn.name} (${fn.filePath}:${fn.line})${logTag}`);
-                    }
-                }
-                break;
-            }
-
-            case 'log-search': {
-                // Find functions by log text
-                lines.push(`# Log Search: "${query}"`, '');
-                const results = this.store.findFunctionsByLogText(query);
-                if (results.length === 0) {
-                    lines.push('No matching log statements found.');
-                } else {
-                    for (const { fn, log } of results.slice(0, 20)) {
-                        lines.push(`- **${fn.name}** (${fn.filePath}:${log.line}) [${log.level}]`);
-                        lines.push(`  \`${log.text.slice(0, 100)}\``);
-                    }
-                }
-                break;
-            }
-
-            case 'history': {
-                // Get temporal history of a subject
-                lines.push(`# History: ${query}`, '');
-                const facts = this.kg.history(query);
-                if (facts.length === 0) {
-                    lines.push('No history found.');
-                } else {
-                    for (const fact of facts) {
-                        const status = fact.validTo ? `expired ${fact.validTo}` : 'active';
-                        lines.push(`- [${status}] ${fact.predicate} → ${fact.object} (${fact.source}, ${fact.confidence})`);
-                    }
-                }
-                break;
-            }
-
-            case 'hotspots': {
-                // Find complexity hotspots
-                lines.push('# Hotspots', '');
-                const hotspots = this.kg.getHotspots(20);
-                for (const { subject, factCount } of hotspots) {
-                    const fn = this.store.getFunction(subject);
-                    if (fn) {
-                        lines.push(`- **${fn.name}** — ${factCount} facts, ${fn.filePath}:${fn.line}`);
-                    } else {
-                        lines.push(`- **${subject}** — ${factCount} facts`);
-                    }
-                }
-                break;
-            }
+        const lines = [`## Search: "${query}" (${memories.length} results)`, ''];
+        for (const mem of memories) {
+            const snippet = mem.content.replace(/\n/g, ' ').trim();
+            const truncated = snippet.length > 300 ? snippet.slice(0, 297) + '...' : snippet;
+            const date = mem.createdAt.split('T')[0];
+            lines.push(`- [${mem.room}/${mem.wing}] (${date}) ${truncated}`);
         }
 
         const content = lines.join('\n');
@@ -287,88 +163,23 @@ export class MemoryLayers {
     }
 
     /**
-     * Generate the full context stack (L0 + L1).
-     * This is what gets written to .copilot-map/context.md for Copilot to auto-read.
+     * Generate the wake-up context (L0 + L1).
+     * This is what agents read at session start to resume context.
      */
-    generateContextStack(): string {
+    generateWakeUp(): string {
         const l0 = this.generateL0();
         const l1 = this.generateL1();
 
         return [
-            '<!-- CodeFlow Map — Auto-generated context for Copilot -->',
-            '<!-- L0: Project Identity -->',
+            '<!-- CodeFlow Map — Memory Bank Wake-Up Context -->',
+            '<!-- L0: Identity -->',
             l0.content,
             '',
-            '<!-- L1: Critical Flows -->',
+            '<!-- L1: Essential Story -->',
             l1.content,
             '',
             `<!-- Token budget: ~${l0.tokenEstimate + l1.tokenEstimate} tokens -->`,
         ].join('\n');
     }
-
-    // ── Internal helpers ─────────────────────────────────────────────
-
-    private searchFunctions(query: string): import('./store').StoredFunction[] {
-        const rows = this.db.exec(
-            `SELECT id, qualified_name, name, file_path, line, end_line, signature,
-                    is_entry_point, parser_confidence, discovered_at, last_seen_at, file_hash
-             FROM functions
-             WHERE qualified_name LIKE ? OR name LIKE ?
-             ORDER BY is_entry_point DESC, name
-             LIMIT 20`,
-            [`%${query}%`, `%${query}%`]
-        );
-        if (!rows.length) return [];
-        return rows[0].values.map(r => ({
-            id: r[0] as number,
-            qualifiedName: r[1] as string,
-            name: r[2] as string,
-            filePath: r[3] as string,
-            line: r[4] as number,
-            endLine: r[5] as number,
-            signature: r[6] as string,
-            isEntryPoint: (r[7] as number) === 1,
-            parserConfidence: r[8] as number,
-            discoveredAt: r[9] as string,
-            lastSeenAt: r[10] as string,
-            fileHash: r[11] as string,
-        }));
-    }
-
-    private traceCallChain(
-        funcName: string,
-        maxDepth: number,
-        depth: number = 0,
-        visited: Set<string> = new Set()
-    ): Array<{ depth: number; fn: import('./store').StoredFunction }> {
-        if (depth >= maxDepth || visited.has(funcName)) return [];
-        visited.add(funcName);
-
-        const fn = this.store.getFunction(funcName);
-        if (!fn) return [];
-
-        const result: Array<{ depth: number; fn: import('./store').StoredFunction }> = [{ depth, fn }];
-        const callees = this.store.getCallees(funcName);
-
-        for (const callee of callees) {
-            result.push(...this.traceCallChain(callee.qualifiedName, maxDepth, depth + 1, visited));
-        }
-
-        return result;
-    }
-
-    private getModuleDependencies(): Array<{ module: string; dependsOn: string[] }> {
-        const facts = this.kg.query({ predicate: 'depends_on' });
-        const depMap = new Map<string, Set<string>>();
-        for (const fact of facts) {
-            if (!depMap.has(fact.subject)) depMap.set(fact.subject, new Set());
-            depMap.get(fact.subject)!.add(fact.object);
-        }
-        return Array.from(depMap.entries()).map(([module, deps]) => ({
-            module,
-            dependsOn: Array.from(deps),
-        }));
-    }
 }
 
-export type L3QueryType = 'search' | 'trace' | 'log-search' | 'history' | 'hotspots';

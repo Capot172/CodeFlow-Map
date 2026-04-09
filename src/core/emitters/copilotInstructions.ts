@@ -44,7 +44,9 @@ export function emitCopilotInstructions(
 
     for (const flow of significantFlows) {
         const chainStr = buildCompactChain(flow);
-        lines.push(`- **${flow.name}**: ${chainStr}`);
+        const extCount = new Set(flow.externalCalls.map(e => e.name)).size;
+        const extSuffix = extCount > 0 ? ` *(${extCount} external)*` : '';
+        lines.push(`- **${flow.name}**: ${chainStr}${extSuffix}`);
     }
     if (significantFlows.length === 0) {
         lines.push('No multi-step call chains detected.');

@@ -11,23 +11,22 @@ export type {
     SymbolTable,
     CodeFlow,
     FlowEdge,
+    ExternalCall,
     LogPattern,
     LogStatement,
     LogLevel,
     ILanguageParser,
 } from './types';
 
-// Memory layer — SQLite + .md hybrid
+
+
+// Memory layer — MemPalace-inspired session memory bank
 export { MemoryStore, KnowledgeGraph, MemoryLayers, MemoryRetrieval } from './memory';
 export type {
-    StoredFunction,
-    StoredFact,
-    FileRecord,
-    FactPredicate,
-    FactQuery,
+    Session,
+    Memory,
+    Entity,
+    StoredTriple,
+    TripleQuery,
     LayerOutput,
-    L3QueryType,
-    RetrievalFilter,
-    RetrievalResult,
-    FunctionDetail,
 } from './memory';

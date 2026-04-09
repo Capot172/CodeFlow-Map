@@ -9,17 +9,18 @@ export function emitIndex(flows: CodeFlow[], symbolTable: SymbolTable, workspace
         '',
         '## Flows',
         '',
-        '| # | Entry Point | File | Depth | Calls |',
-        '|---|------------|------|-------|-------|',
+        '| # | Entry Point | File | Depth | Calls | External |',
+        '|---|------------|------|-------|-------|----------|',
     ];
 
     for (let i = 0; i < flows.length; i++) {
         const flow = flows[i];
         const relPath = toRelative(flow.entryPoint.filePath, workspaceRoot);
         const uniqueCallees = new Set(flow.chain.map(e => e.callee));
+        const uniqueExternals = new Set(flow.externalCalls.map(e => e.name));
         const safeFlowName = sanitizeFileName(flow.name);
         lines.push(
-            `| ${i + 1} | [${flow.name}](flows/${safeFlowName}.md) | ${relPath}:${flow.entryPoint.line} | ${flow.chain.length} | ${uniqueCallees.size} |`
+            `| ${i + 1} | [${flow.name}](flows/${safeFlowName}.md) | ${relPath}:${flow.entryPoint.line} | ${flow.chain.length} | ${uniqueCallees.size} | ${uniqueExternals.size} |`
         );
     }
 
@@ -45,6 +46,28 @@ export function emitFlow(flow: CodeFlow, workspaceRoot: string): string {
         lines.push(
             `| ${i + 1} | ${edge.caller} | ${edge.callee} | ${toRelative(edge.callerFile, workspaceRoot)}:${edge.callerLine} | ${toRelative(edge.calleeFile, workspaceRoot)}:${edge.calleeLine} |`
         );
+    }
+
+    // External/SDK dependencies
+    if (flow.externalCalls.length > 0) {
+        // Deduplicate by name+caller
+        const seen = new Set<string>();
+        const unique = flow.externalCalls.filter(ec => {
+            const key = `${ec.caller}::${ec.name}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+
+        lines.push('', '## External Dependencies', '');
+        lines.push('| # | Caller | External Call | Caller File |');
+        lines.push('|---|--------|-------------- |-------------|');
+        for (let i = 0; i < unique.length; i++) {
+            const ec = unique[i];
+            lines.push(
+                `| ${i + 1} | ${ec.caller} | ${ec.name} | ${toRelative(ec.callerFile, workspaceRoot)}:${ec.callerLine} |`
+            );
+        }
     }
 
     const uniqueFns = new Set<string>();

@@ -46,6 +46,8 @@ export interface CodeFlow {
     entryPoint: FunctionInfo;
     /** Ordered list of [caller, callee] edges */
     chain: FlowEdge[];
+    /** Unresolved external/SDK calls referenced in this flow */
+    externalCalls: ExternalCall[];
 }
 
 export interface FlowEdge {
@@ -55,6 +57,16 @@ export interface FlowEdge {
     calleeFile: string;
     callerLine: number;
     calleeLine: number;
+}
+
+/** An unresolved call to an external library/SDK */
+export interface ExternalCall {
+    /** The call name (e.g. "BarcodeScanning.getClient", "scanner.process") */
+    name: string;
+    /** The project function making this call */
+    caller: string;
+    callerFile: string;
+    callerLine: number;
 }
 
 /** Log pattern definition */
@@ -97,9 +109,7 @@ export interface PipelineResult {
     flowCount: number;
     fileCount: number;
     functionCount: number;
-    /** Facts mined into knowledge graph (0 if memory disabled) */
-    factCount: number;
-    /** Log statements indexed (0 if memory disabled) */
+    /** Log statements found */
     logCount: number;
 }
 
@@ -107,4 +117,6 @@ export interface PipelineResult {
 export interface PipelineOptions {
     flowsOnly?: boolean;
     logsOnly?: boolean;
+    /** Pre-parsed function data from Copilot agent — skips file parsing when provided */
+    parsedData?: ParsedFile[];
 }

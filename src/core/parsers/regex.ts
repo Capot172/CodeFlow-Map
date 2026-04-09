@@ -38,6 +38,30 @@ const FUNCTION_PATTERNS: Record<string, RegExp[]> = {
     ],
 };
 
+/** Keywords that look like function calls but aren't */
+const CALL_NOISE_KEYWORDS = new Set([
+    'if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else',
+    'typeof', 'sizeof', 'throw', 'delete', 'void', 'assert', 'require',
+    'import', 'package', 'class', 'interface', 'enum', 'struct', 'typedef',
+]);
+
+/** Call prefixes to filter — framework/library calls that aren't project code */
+const CALL_NOISE_PREFIXES = [
+    'super.',           // Java/Kotlin super calls
+    'System.',          // Java System.out.println etc.
+    'Objects.',         // Java Objects.requireNonNull etc.
+    'Arrays.',          // Java Arrays.sort etc.
+    'Collections.',     // Java Collections.sort etc.
+    'Math.',            // Math.random, Math.floor etc.
+    'Integer.', 'Long.', 'Double.', 'Float.', 'Boolean.', 'String.', 'Byte.',
+    'Thread.',          // Thread.sleep etc.
+    'Class.',           // Reflection
+    'fmt.',             // Go fmt.Println etc.
+    'strings.', 'strconv.', 'time.', 'os.', 'io.', 'bufio.',  // Go stdlib
+    'std::',            // C++ std lib
+    'printf', 'fprintf', 'sprintf', 'snprintf', 'malloc', 'free', 'memcpy', 'memset',
+];
+
 const CALL_PATTERN = /\b(\w+(?:\.\w+)*)\s*\(/g;
 
 export class RegexParser implements ILanguageParser {
@@ -49,6 +73,12 @@ export class RegexParser implements ILanguageParser {
     async parseFile(filePath: string, content: string, logPatterns: LogPattern[]): Promise<ParsedFile> {
         const hash = crypto.createHash('md5').update(content).digest('hex');
         const language = this.detectLanguage(filePath);
+
+        // Strip C/C++ #ifdef test blocks before parsing
+        if (language === 'c' || language === 'cpp') {
+            content = this.stripTestIfdefBlocks(content);
+        }
+
         const lines = content.split('\n');
         const functions = this.extractFunctions(lines, filePath, language, logPatterns);
 
@@ -74,10 +104,14 @@ export class RegexParser implements ILanguageParser {
         logPatterns: LogPattern[]
     ): FunctionInfo[] {
         const content = lines.join('\n');
-        const functions: FunctionInfo[] = [];
         const patterns = FUNCTION_PATTERNS[language] ?? FUNCTION_PATTERNS['c'] ?? [];
 
+        // Pass 1: Find all function boundaries (line, endLine, name, etc.)
         let currentClass = '';
+        const rawFns: Array<{
+            name: string; line: number; endLine: number;
+            qualifiedName: string; signature: string; matchText: string;
+        }> = [];
 
         for (const pattern of patterns) {
             const regex = new RegExp(pattern.source, pattern.flags);
@@ -91,39 +125,63 @@ export class RegexParser implements ILanguageParser {
                 }
 
                 const name = match[2] ?? match[1];
-                if (!name || name.length < 2) {
-                    continue;
-                }
-
-                if (['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else'].includes(name)) {
-                    continue;
-                }
+                if (!name || name.length < 2) { continue; }
+                if (['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else'].includes(name)) { continue; }
 
                 const startPos = match.index;
                 const line = content.substring(0, startPos).split('\n').length;
                 const endLine = this.findFunctionEnd(lines, line - 1, language);
-
-                const bodyLines = lines.slice(line - 1, endLine);
-                const body = bodyLines.join('\n');
-
-                const calls = this.extractCalls(body);
-                const logs = this.extractLogs(bodyLines, line, filePath, logPatterns);
-
                 const qualifiedName = currentClass ? `${currentClass}.${name}` : name;
                 const signature = matchText.trim().replace(/\{?\s*$/, '').trim();
 
-                functions.push({
-                    name,
-                    filePath,
-                    line,
-                    endLine,
-                    signature: signature.length > 200 ? signature.substring(0, 200) + '...' : signature,
-                    calls,
-                    logs,
-                    qualifiedName,
-                    isEntryPoint: this.isLikelyEntryPoint(name, matchText, language),
-                });
+                rawFns.push({ name, line, endLine, qualifiedName, signature, matchText });
             }
+        }
+
+        // Sort by line position for nesting analysis
+        rawFns.sort((a, b) => a.line - b.line);
+
+        // Pass 2: For each function, build "own body" excluding nested function ranges
+        const functions: FunctionInfo[] = [];
+        for (const fn of rawFns) {
+            // Find child functions nested within this function's body
+            const childRanges: Array<{ start: number; end: number }> = [];
+            for (const other of rawFns) {
+                if (other === fn) { continue; }
+                if (other.line > fn.line && other.endLine <= fn.endLine) {
+                    childRanges.push({ start: other.line, end: other.endLine });
+                }
+            }
+
+            // Build own-body lines: include only lines not inside any child function
+            const ownBodyLines: string[] = [];
+            for (let i = fn.line - 1; i < fn.endLine; i++) {
+                const lineNum = i + 1; // 1-based
+                const inChild = childRanges.some(c => lineNum >= c.start && lineNum <= c.end);
+                if (!inChild) {
+                    ownBodyLines.push(lines[i]);
+                }
+            }
+            const ownBody = ownBodyLines.join('\n');
+
+            // Extract calls from own body only (not nested anonymous classes)
+            const calls = this.extractCalls(ownBody);
+
+            // Logs: use full body (including children) — logs in nested callbacks still belong to the scope
+            const fullBodyLines = lines.slice(fn.line - 1, fn.endLine);
+            const logs = this.extractLogs(fullBodyLines, fn.line, filePath, logPatterns);
+
+            functions.push({
+                name: fn.name,
+                filePath,
+                line: fn.line,
+                endLine: fn.endLine,
+                signature: fn.signature.length > 200 ? fn.signature.substring(0, 200) + '...' : fn.signature,
+                calls,
+                logs,
+                qualifiedName: fn.qualifiedName,
+                isEntryPoint: this.isLikelyEntryPoint(fn.name, fn.matchText, language),
+            });
         }
 
         return functions;
@@ -169,9 +227,12 @@ export class RegexParser implements ILanguageParser {
         let match: RegExpExecArray | null;
         while ((match = regex.exec(body)) !== null) {
             const name = match[1];
-            if (!['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else', 'typeof', 'sizeof', 'throw'].includes(name)) {
-                calls.add(name);
-            }
+            if (CALL_NOISE_KEYWORDS.has(name)) { continue; }
+            if (CALL_NOISE_PREFIXES.some(p => name.startsWith(p))) { continue; }
+            // Filter single-char names and ALL_CAPS constants (likely macros/enums)
+            if (name.length < 2) { continue; }
+            if (/^[A-Z_][A-Z_0-9]+$/.test(name)) { continue; }
+            calls.add(name);
         }
         return Array.from(calls);
     }
@@ -202,11 +263,69 @@ export class RegexParser implements ILanguageParser {
 
     private isLikelyEntryPoint(name: string, declaration: string, language: string): boolean {
         if (name === 'main') { return true; }
-        if (/\bpublic\b/.test(declaration)) { return true; }
         if (/\bexport\b/.test(declaration)) { return true; }
+
+        // Java/Kotlin: only lifecycle, handlers, and annotated methods — not all public
+        if (language === 'java' || language === 'kotlin') {
+            if (/^(on|handle|process|execute|run|start|init|setup|dispatch)\w*/i.test(name)) { return true; }
+            if (/\b@(?:Override|Test|PostMapping|GetMapping|PutMapping|DeleteMapping|RequestMapping|Bean|Scheduled|EventHandler|Subscribe)\b/.test(declaration)) { return true; }
+            if (/\bstatic\b/.test(declaration) && /\bvoid\b/.test(declaration)) { return true; } // static void main-like
+            return false;
+        }
+
+        // Everything else: original heuristics
+        if (/\bpublic\b/.test(declaration)) { return true; }
         if (/^(handle|on|process|execute|run|start|init|setup)\w*/i.test(name)) { return true; }
         if (language === 'python' && !name.startsWith('_')) { return true; }
         if (language === 'go' && /^[A-Z]/.test(name)) { return true; }
         return false;
+    }
+
+    /**
+     * Strip C/C++ #ifdef TEST / #ifdef UNIT_TEST / etc. blocks.
+     * Replaces the content between the guards with blank lines (preserves line numbers).
+     */
+    private stripTestIfdefBlocks(content: string): string {
+        const lines = content.split('\n');
+        const result = [...lines];
+        const testGuards = /^#\s*if(?:def)?\s+(?:TEST|UNIT_TEST|TESTING|_TEST|TEST_MODE|GTEST|CATCH_CONFIG_MAIN)\b/;
+        let depth = 0;
+        let stripping = false;
+        let ifdefDepth = 0;
+
+        for (let i = 0; i < lines.length; i++) {
+            const trimmed = lines[i].trim();
+
+            if (stripping) {
+                if (/^#\s*if(?:def|ndef)?\b/.test(trimmed)) {
+                    depth++;
+                }
+                if (/^#\s*endif\b/.test(trimmed)) {
+                    if (depth === ifdefDepth) {
+                        result[i] = '';
+                        stripping = false;
+                        continue;
+                    }
+                    depth--;
+                }
+                result[i] = '';
+            } else {
+                if (testGuards.test(trimmed)) {
+                    // Count current #ifdef nesting to match the right #endif
+                    depth = 0;
+                    ifdefDepth = 0;
+                    for (let j = 0; j < i; j++) {
+                        const t = lines[j].trim();
+                        if (/^#\s*if(?:def|ndef)?\b/.test(t)) depth++;
+                        if (/^#\s*endif\b/.test(t)) depth--;
+                    }
+                    ifdefDepth = depth;
+                    stripping = true;
+                    result[i] = '';
+                }
+            }
+        }
+
+        return result.join('\n');
     }
 }

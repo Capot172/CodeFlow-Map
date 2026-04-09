@@ -8,9 +8,9 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A portable **Copilot skill** that analyzes codebases in **any language**, maps code flows to `.md` files, links functions to their log statements, and builds a **temporal knowledge store** — optimized to give **GitHub Copilot** maximum context with minimal tokens.
+A portable **Copilot skill** that analyzes codebases in **any language**, maps code flows to `.md` files, links functions to their log statements, and maintains a **MemPalace-inspired session memory bank** — optimized to give **GitHub Copilot** maximum context with minimal tokens.
 
-[Features](#-features) · [Quick Start](#-quick-start) · [CLI](#-cli) · [Knowledge Store](#-knowledge-store) · [Agents](#-agents) · [Languages](#-supported-languages) · [Security](#-security--privacy)
+[Features](#-features) · [Quick Start](#-quick-start) · [CLI](#-cli) · [Memory Bank](#-memory-bank) · [Agents](#-agents) · [Languages](#-supported-languages) · [Security](#-security--privacy)
 
 </div>
 
@@ -27,15 +27,16 @@ Detects log statements inside every function (**60+ built-in patterns** for `con
 ### Auto-Discover Project Loggers
 Scans for project-local logger utility files (e.g. `logger.ts`, `log_util.py`) and automatically treats their exported functions as log calls.
 
-### Knowledge Store (SQLite + Markdown Hybrid)
-Builds a **temporal knowledge graph** of your codebase — functions, call edges, log statements, module dependencies, and derived facts — all in a local SQLite database. Supports:
-- **Temporal tracking**: call edges have `valid_from`/`valid_to` — see how architecture evolves over time
-- **L0-L3 context layers**: auto-generated Markdown summaries (~800 tokens) that Copilot loads instantly
-- **Incremental analysis**: hash-based dedup skips unchanged files on re-run
-- **Query API**: search functions, trace call chains, find log sources, view history
+### Session Memory Bank (MemPalace-Inspired)
+Maintains a **session memory bank** at `.copilot-map/memory.db` — inspired by [MemPalace](https://github.com/milla-jovovich/mempalace)'s tiered architecture. Designed for Copilot agents to remember what happened across chat sessions:
+- **Sessions**: track start/end/summary of each interaction
+- **Memories**: stored as "drawers" organized by **room** (topic) and **wing** (category), with importance scores
+- **Entities**: people, projects, tools referenced in sessions
+- **Temporal triples**: entity relationships with `valid_from`/`valid_to` — track how knowledge evolves
+- **L0-L3 context layers**: wake-up context (~800 tokens) for instant session recall
 
 ### Copilot Auto-Integration
-Generates `.copilot-map/context.md` (L0+L1 layers) and `.github/instructions/codeflow-map.instructions.md` — both **auto-loaded by Copilot**. Every conversation gets your project's architecture, critical flows, and log coverage for free.
+Generates `.copilot-map/context.md` (project stats + top flows) and `.github/instructions/codeflow-map.instructions.md` — both **auto-loaded by Copilot**. Every conversation gets your project's architecture, critical flows, and log coverage for free.
 
 ### Copilot Agents & Commands
 Ships with **5 agents** and **9 slash commands** for deep codebase exploration directly in Copilot chat.
@@ -55,9 +56,11 @@ npm install -g codeflow-map
 cd your-project
 codeflow-map analyze .
 
-# Query the knowledge store
-codeflow-map query "main" trace .
-codeflow-map stats .
+# Memory bank
+codeflow-map session start
+codeflow-map memory add "Refactored auth module" --room architecture
+codeflow-map memory wake-up
+codeflow-map session end "Auth refactor complete"
 ```
 
 Or use `npx` without installing:
@@ -81,38 +84,29 @@ codeflow-map install --global
 
 | Command | Description |
 |---------|-------------|
-| `codeflow-map analyze [dir]` | Full analysis — flows + log maps + knowledge store + Copilot context |
+| `codeflow-map analyze [dir]` | Full analysis — flows + log maps + Copilot context |
 | `codeflow-map clean [dir]` | Delete the `.copilot-map/` folder |
-| `codeflow-map query <term> <type> [dir]` | Query the knowledge store |
-| `codeflow-map context [dir]` | Output the L0+L1 context stack |
-| `codeflow-map stats [dir]` | Show knowledge store statistics |
+| `codeflow-map memory search <query>` | Search the memory bank |
+| `codeflow-map memory add <text> [--room R] [--wing W]` | Add a memory |
+| `codeflow-map memory wake-up` | Show wake-up context (L0+L1) |
+| `codeflow-map memory stats` | Show memory bank statistics |
+| `codeflow-map session list` | List recorded sessions |
+| `codeflow-map session start` | Start a new session |
+| `codeflow-map session end [summary]` | End the current session |
 | `codeflow-map install [--global]` | Install agents/commands as Copilot skill |
-
-### Query Types
-
-| Type | Example | Description |
-|------|---------|-------------|
-| `search` | `query "parsePlan" search` | Find functions by name |
-| `trace` | `query "main" trace` | Full call chain from a function |
-| `log-search` | `query "connection failed" log-search` | Find function that emits a log message |
-| `history` | `query "main" history` | Temporal facts about a function |
-| `module` | `query "src/core" module` | Module/file detail |
-| `hotspots` | `query "_" hotspots` | Complexity hotspots |
 
 ---
 
-## 🧠 Knowledge Store
+## 🧠 Memory Bank
 
-Every analysis builds a SQLite knowledge store at `.copilot-map/knowledge.db`:
+The memory bank lives at `.copilot-map/memory.db` — a MemPalace-inspired session store for Copilot agents:
 
 | Table | Contents |
 |-------|----------|
-| `functions` | Every function with file, line, signature, entry-point status, parser confidence, timestamps |
-| `calls` | Call edges with temporal validity (`valid_from`/`valid_to`) |
-| `logs` | Log statements linked to their owning functions |
-| `facts` | Derived knowledge: module membership, dependencies, log density, call patterns |
-| `flows` | Resolved entry-point → leaf call chains |
-| `files` | File hashes for incremental skip-unchanged |
+| `sessions` | Chat session records with start/end timestamps and summaries |
+| `memories` | "Drawers" of knowledge organized by room (topic) and wing (category) with importance scores |
+| `entities` | People, projects, tools, and concepts referenced across sessions |
+| `triples` | Entity relationships with temporal validity (`valid_from`/`valid_to`) |
 
 ### Context Layers
 
@@ -120,12 +114,14 @@ Inspired by [MemPalace](https://github.com/milla-jovovich/mempalace)'s tiered me
 
 | Layer | Size | Source | Purpose |
 |-------|------|--------|---------|
-| **L0** | ~100 tokens | Stats & identity | Project name, file/function counts, languages |
-| **L1** | ~800 tokens | Top entry points | Critical flows, call density, module dependencies |
-| **L2** | on-demand | Module/file queries | Detailed function table, call graph, log statements |
-| **L3** | unlimited | Full search | Trace chains, log-search, temporal history, hotspots |
+| **L0** | ~100 tokens | Stats & identity | Project name, session/memory/entity counts, rooms, wings |
+| **L1** | ~800 tokens | Top memories | Most important memories grouped by room, plus recent sessions |
+| **L2** | on-demand | Filtered queries | Memories filtered by wing and/or room |
+| **L3** | unlimited | Text search | Full-text search across all memories |
 
-L0 + L1 are auto-written to `.copilot-map/context.md` for Copilot to read.
+L0 + L1 are generated via `memory wake-up` for agent session start.
+
+Code analysis output (`.copilot-map/context.md`) is generated separately with project stats and top entry points.
 
 ---
 
@@ -135,8 +131,8 @@ L0 + L1 are auto-written to `.copilot-map/context.md` for Copilot to read.
 your-project/
 ├── .copilot-map/
 │   ├── index.md                 # Summary table of all flows
-│   ├── context.md               # L0+L1 context (~800 tokens, auto-loaded by Copilot)
-│   ├── knowledge.db             # SQLite knowledge store
+│   ├── context.md               # Project stats + top flows (auto-loaded by Copilot)
+│   ├── memory.db                # Session memory bank (MemPalace-inspired)
 │   ├── flows/
 │   │   └── <flow-name>.md      # Per-flow call chain with file:line
 │   ├── logs/
@@ -252,8 +248,10 @@ npx tsc --noEmit      # Type-check only
 
 ```bash
 node dist/cli.js analyze <target-dir>
-node dist/cli.js query "main" trace <target-dir>
-node dist/cli.js stats <target-dir>
+node dist/cli.js session start
+node dist/cli.js memory add "test memory" --room general
+node dist/cli.js memory wake-up
+node dist/cli.js memory stats
 ```
 
 ---

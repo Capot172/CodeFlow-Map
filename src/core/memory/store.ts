@@ -1,35 +1,51 @@
 /**
- * MemoryStore — SQLite-backed persistent storage for code analysis.
- * Uses sql.js (WASM) for portability — no native compilation needed.
+ * MemoryStore — Session memory bank for CodeFlow Map.
+ * Inspired by MemPalace: stores what happened in chat sessions,
+ * decisions made, findings discovered, patterns recognized.
  *
- * Adapted from MemPalace's temporal knowledge graph pattern:
- * - Functions, calls, logs tracked with discovery timestamps
- * - File hashes for incremental analysis (skip unchanged)
- * - Temporal validity on call edges (valid_from / valid_to)
- * - Parser confidence scores (1.0 for ts-morph, lower for regex)
+ * NOT a code analysis cache — the .md output files are the analysis product.
+ * This is institutional knowledge about working with a codebase.
+ *
+ * Tables:
+ *   sessions  — Each analysis/chat session with summary
+ *   memories  — Verbatim chunks: findings, decisions, patterns (like MemPalace "drawers")
+ *   entities  — People, projects, modules, concepts (like MemPalace entity registry)
+ *   triples   — Temporal knowledge graph (entity relationships)
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Database as SqlJsDatabase } from 'sql.js';
-import type { FunctionInfo, ParsedFile, CodeFlow, FlowEdge, LogStatement, SymbolTable } from '../types';
+import type { Database as SqlJsDatabase, SqlValue } from 'sql.js';
 
-export interface StoredFunction {
+// ── Exported interfaces ──────────────────────────────────────────────
+
+export interface Session {
     id: number;
-    qualifiedName: string;
-    name: string;
-    filePath: string;
-    line: number;
-    endLine: number;
-    signature: string;
-    isEntryPoint: boolean;
-    parserConfidence: number;
-    discoveredAt: string;
-    lastSeenAt: string;
-    fileHash: string;
+    summary: string;
+    startedAt: string;
+    endedAt: string | null;
 }
 
-export interface StoredFact {
+export interface Memory {
+    id: number;
+    content: string;
+    sessionId: number | null;
+    room: string;
+    wing: string;
+    importance: number;
+    source: string;
+    createdAt: string;
+}
+
+export interface Entity {
+    id: number;
+    name: string;
+    entityType: string;
+    properties: string;
+    createdAt: string;
+}
+
+export interface StoredTriple {
     id: number;
     subject: string;
     predicate: string;
@@ -40,67 +56,36 @@ export interface StoredFact {
     source: string;
 }
 
-export interface FileRecord {
-    filePath: string;
-    language: string;
-    hash: string;
-    lastAnalyzedAt: string;
-}
+// ── Schema ───────────────────────────────────────────────────────────
 
 const SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS functions (
+CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    qualified_name TEXT UNIQUE NOT NULL,
-    name TEXT NOT NULL,
-    file_path TEXT NOT NULL,
-    line INTEGER NOT NULL,
-    end_line INTEGER NOT NULL,
-    signature TEXT NOT NULL,
-    is_entry_point INTEGER DEFAULT 0,
-    parser_confidence REAL DEFAULT 1.0,
-    discovered_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL,
-    file_hash TEXT NOT NULL
+    summary TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT
 );
 
-CREATE TABLE IF NOT EXISTS calls (
+CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    caller_id INTEGER NOT NULL REFERENCES functions(id),
-    callee_id INTEGER NOT NULL REFERENCES functions(id),
-    caller_line INTEGER,
-    valid_from TEXT NOT NULL,
-    valid_to TEXT,
-    UNIQUE(caller_id, callee_id, caller_line)
+    content TEXT NOT NULL,
+    session_id INTEGER REFERENCES sessions(id),
+    room TEXT NOT NULL DEFAULT 'general',
+    wing TEXT NOT NULL DEFAULT 'global',
+    importance INTEGER NOT NULL DEFAULT 3,
+    source TEXT NOT NULL DEFAULT 'agent',
+    created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS logs (
+CREATE TABLE IF NOT EXISTS entities (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    function_id INTEGER NOT NULL REFERENCES functions(id),
-    line INTEGER NOT NULL,
-    text TEXT NOT NULL,
-    level TEXT NOT NULL,
-    file_path TEXT NOT NULL,
-    discovered_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL
+    name TEXT UNIQUE NOT NULL,
+    entity_type TEXT NOT NULL DEFAULT 'unknown',
+    properties TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS flows (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    entry_point_id INTEGER REFERENCES functions(id),
-    chain_json TEXT NOT NULL,
-    generated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS files (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    file_path TEXT UNIQUE NOT NULL,
-    language TEXT NOT NULL,
-    hash TEXT NOT NULL,
-    last_analyzed_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS facts (
+CREATE TABLE IF NOT EXISTS triples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     subject TEXT NOT NULL,
     predicate TEXT NOT NULL,
@@ -111,16 +96,19 @@ CREATE TABLE IF NOT EXISTS facts (
     source TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_functions_file ON functions(file_path);
-CREATE INDEX IF NOT EXISTS idx_functions_name ON functions(qualified_name);
-CREATE INDEX IF NOT EXISTS idx_calls_caller ON calls(caller_id);
-CREATE INDEX IF NOT EXISTS idx_calls_callee ON calls(callee_id);
-CREATE INDEX IF NOT EXISTS idx_logs_function ON logs(function_id);
-CREATE INDEX IF NOT EXISTS idx_facts_subject ON facts(subject);
-CREATE INDEX IF NOT EXISTS idx_facts_predicate ON facts(predicate);
-CREATE INDEX IF NOT EXISTS idx_facts_temporal ON facts(valid_from, valid_to);
-CREATE INDEX IF NOT EXISTS idx_files_path ON files(file_path);
+CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id);
+CREATE INDEX IF NOT EXISTS idx_memories_room ON memories(room);
+CREATE INDEX IF NOT EXISTS idx_memories_wing ON memories(wing);
+CREATE INDEX IF NOT EXISTS idx_memories_importance ON memories(importance);
+CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(name);
+CREATE INDEX IF NOT EXISTS idx_entities_type ON entities(entity_type);
+CREATE INDEX IF NOT EXISTS idx_triples_subject ON triples(subject);
+CREATE INDEX IF NOT EXISTS idx_triples_predicate ON triples(predicate);
+CREATE INDEX IF NOT EXISTS idx_triples_object ON triples(object);
+CREATE INDEX IF NOT EXISTS idx_triples_temporal ON triples(valid_from, valid_to);
 `;
+
+// ── MemoryStore ──────────────────────────────────────────────────────
 
 export class MemoryStore {
     private db: SqlJsDatabase;
@@ -131,12 +119,10 @@ export class MemoryStore {
         this.dbPath = dbPath;
     }
 
-    /** Expose the underlying database for KnowledgeGraph and MemoryLayers */
     getDatabase(): SqlJsDatabase {
         return this.db;
     }
 
-    /** Open or create a knowledge DB at the given path */
     static async open(dbPath: string): Promise<MemoryStore> {
         const initSqlJs = (await import('sql.js')).default;
         const SQL = await initSqlJs();
@@ -150,11 +136,9 @@ export class MemoryStore {
         }
 
         db.run(SCHEMA_SQL);
-        const store = new MemoryStore(db, dbPath);
-        return store;
+        return new MemoryStore(db, dbPath);
     }
 
-    /** Persist DB to disk */
     save(): void {
         const dir = path.dirname(this.dbPath);
         if (!fs.existsSync(dir)) {
@@ -164,413 +148,275 @@ export class MemoryStore {
         fs.writeFileSync(this.dbPath, Buffer.from(data));
     }
 
-    /** Close the database */
     close(): void {
         this.db.close();
     }
 
-    // ── File tracking (incremental analysis) ──────────────────────────
+    // ── Sessions ─────────────────────────────────────────────────────
 
-    /** Check if a file has changed since last analysis */
-    getFileRecord(filePath: string): FileRecord | null {
-        const rows = this.db.exec(
-            `SELECT file_path, language, hash, last_analyzed_at FROM files WHERE file_path = ?`,
-            [filePath]
-        );
-        if (!rows.length || !rows[0].values.length) return null;
-        const [fp, lang, hash, analyzed] = rows[0].values[0] as [string, string, string, string];
-        return { filePath: fp, language: lang, hash, lastAnalyzedAt: analyzed };
-    }
-
-    /** Upsert a file record after analysis */
-    upsertFile(filePath: string, language: string, hash: string): void {
+    startSession(summary?: string): number {
         const now = new Date().toISOString();
         this.db.run(
-            `INSERT INTO files (file_path, language, hash, last_analyzed_at)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT(file_path) DO UPDATE SET
-                language = excluded.language,
-                hash = excluded.hash,
-                last_analyzed_at = excluded.last_analyzed_at`,
-            [filePath, language, hash, now]
+            `INSERT INTO sessions (summary, started_at) VALUES (?, ?)`,
+            [summary ?? null, now]
         );
+        const rows = this.db.exec(`SELECT last_insert_rowid()`);
+        return rows[0].values[0][0] as number;
     }
 
-    /** Get all tracked file paths */
-    getAllFiles(): FileRecord[] {
-        const rows = this.db.exec(`SELECT file_path, language, hash, last_analyzed_at FROM files`);
-        if (!rows.length) return [];
-        return rows[0].values.map(([fp, lang, hash, analyzed]) => ({
-            filePath: fp as string,
-            language: lang as string,
-            hash: hash as string,
-            lastAnalyzedAt: analyzed as string,
-        }));
-    }
-
-    /** Remove records for files that no longer exist */
-    pruneDeletedFiles(existingPaths: Set<string>): number {
-        const allFiles = this.getAllFiles();
-        let pruned = 0;
-        for (const f of allFiles) {
-            if (!existingPaths.has(f.filePath)) {
-                this.db.run(`DELETE FROM files WHERE file_path = ?`, [f.filePath]);
-                this.db.run(`DELETE FROM logs WHERE file_path = ?`, [f.filePath]);
-                // Invalidate functions from deleted files
-                const now = new Date().toISOString();
-                const funcRows = this.db.exec(
-                    `SELECT id FROM functions WHERE file_path = ?`, [f.filePath]
-                );
-                if (funcRows.length && funcRows[0].values.length) {
-                    for (const [funcId] of funcRows[0].values) {
-                        this.db.run(
-                            `UPDATE calls SET valid_to = ? WHERE (caller_id = ? OR callee_id = ?) AND valid_to IS NULL`,
-                            [now, funcId, funcId]
-                        );
-                    }
-                }
-                this.db.run(`DELETE FROM functions WHERE file_path = ?`, [f.filePath]);
-                pruned++;
-            }
-        }
-        return pruned;
-    }
-
-    // ── Function storage ──────────────────────────────────────────────
-
-    /** Upsert a function (from parsing). Returns the function's row ID. */
-    upsertFunction(fn: FunctionInfo, fileHash: string, confidence: number = 1.0): number {
+    endSession(sessionId: number, summary?: string): void {
         const now = new Date().toISOString();
-        this.db.run(
-            `INSERT INTO functions (qualified_name, name, file_path, line, end_line, signature, is_entry_point, parser_confidence, discovered_at, last_seen_at, file_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(qualified_name) DO UPDATE SET
-                name = excluded.name,
-                file_path = excluded.file_path,
-                line = excluded.line,
-                end_line = excluded.end_line,
-                signature = excluded.signature,
-                is_entry_point = excluded.is_entry_point,
-                parser_confidence = excluded.parser_confidence,
-                last_seen_at = excluded.last_seen_at,
-                file_hash = excluded.file_hash`,
-            [fn.qualifiedName, fn.name, fn.filePath, fn.line, fn.endLine, fn.signature,
-            fn.isEntryPoint ? 1 : 0, confidence, now, now, fileHash]
-        );
-        const idRows = this.db.exec(
-            `SELECT id FROM functions WHERE qualified_name = ?`, [fn.qualifiedName]
-        );
-        return idRows[0].values[0][0] as number;
-    }
-
-    /** Get a function by qualified name */
-    getFunction(qualifiedName: string): StoredFunction | null {
-        const rows = this.db.exec(
-            `SELECT id, qualified_name, name, file_path, line, end_line, signature,
-                    is_entry_point, parser_confidence, discovered_at, last_seen_at, file_hash
-             FROM functions WHERE qualified_name = ?`,
-            [qualifiedName]
-        );
-        if (!rows.length || !rows[0].values.length) return null;
-        return this.rowToFunction(rows[0].values[0]);
-    }
-
-    /** Get all functions in a file */
-    getFunctionsByFile(filePath: string): StoredFunction[] {
-        const rows = this.db.exec(
-            `SELECT id, qualified_name, name, file_path, line, end_line, signature,
-                    is_entry_point, parser_confidence, discovered_at, last_seen_at, file_hash
-             FROM functions WHERE file_path = ?`,
-            [filePath]
-        );
-        if (!rows.length) return [];
-        return rows[0].values.map(r => this.rowToFunction(r));
-    }
-
-    /** Get all entry points */
-    getEntryPoints(): StoredFunction[] {
-        const rows = this.db.exec(
-            `SELECT id, qualified_name, name, file_path, line, end_line, signature,
-                    is_entry_point, parser_confidence, discovered_at, last_seen_at, file_hash
-             FROM functions WHERE is_entry_point = 1`
-        );
-        if (!rows.length) return [];
-        return rows[0].values.map(r => this.rowToFunction(r));
-    }
-
-    /** Get total function count */
-    getFunctionCount(): number {
-        const rows = this.db.exec(`SELECT COUNT(*) FROM functions`);
-        return (rows[0]?.values[0]?.[0] as number) ?? 0;
-    }
-
-    // ── Call edges ────────────────────────────────────────────────────
-
-    /** Record a call edge between two functions */
-    upsertCall(callerId: number, calleeId: number, callerLine?: number): void {
-        const now = new Date().toISOString();
-        this.db.run(
-            `INSERT INTO calls (caller_id, callee_id, caller_line, valid_from)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT(caller_id, callee_id, caller_line) DO UPDATE SET
-                valid_to = NULL`,
-            [callerId, calleeId, callerLine ?? null, now]
-        );
-    }
-
-    /** Invalidate call edges that are no longer seen (temporal close) */
-    invalidateCallsFrom(callerId: number, validCalleeIds: Set<number>): void {
-        const now = new Date().toISOString();
-        const existingRows = this.db.exec(
-            `SELECT id, callee_id FROM calls WHERE caller_id = ? AND valid_to IS NULL`,
-            [callerId]
-        );
-        if (!existingRows.length) return;
-        for (const [edgeId, calleeId] of existingRows[0].values) {
-            if (!validCalleeIds.has(calleeId as number)) {
-                this.db.run(`UPDATE calls SET valid_to = ? WHERE id = ?`, [now, edgeId]);
-            }
-        }
-    }
-
-    /** Get active callees of a function */
-    getCallees(qualifiedName: string): StoredFunction[] {
-        const rows = this.db.exec(
-            `SELECT f.id, f.qualified_name, f.name, f.file_path, f.line, f.end_line,
-                    f.signature, f.is_entry_point, f.parser_confidence, f.discovered_at,
-                    f.last_seen_at, f.file_hash
-             FROM calls c
-             JOIN functions caller ON c.caller_id = caller.id
-             JOIN functions f ON c.callee_id = f.id
-             WHERE caller.qualified_name = ? AND c.valid_to IS NULL`,
-            [qualifiedName]
-        );
-        if (!rows.length) return [];
-        return rows[0].values.map(r => this.rowToFunction(r));
-    }
-
-    /** Get active callers of a function */
-    getCallers(qualifiedName: string): StoredFunction[] {
-        const rows = this.db.exec(
-            `SELECT f.id, f.qualified_name, f.name, f.file_path, f.line, f.end_line,
-                    f.signature, f.is_entry_point, f.parser_confidence, f.discovered_at,
-                    f.last_seen_at, f.file_hash
-             FROM calls c
-             JOIN functions f ON c.caller_id = f.id
-             JOIN functions callee ON c.callee_id = callee.id
-             WHERE callee.qualified_name = ? AND c.valid_to IS NULL`,
-            [qualifiedName]
-        );
-        if (!rows.length) return [];
-        return rows[0].values.map(r => this.rowToFunction(r));
-    }
-
-    // ── Log storage ──────────────────────────────────────────────────
-
-    /** Upsert logs for a function (replaces existing logs for that function) */
-    upsertLogs(functionId: number, logs: LogStatement[]): void {
-        const now = new Date().toISOString();
-        // Clear existing logs for this function
-        this.db.run(`DELETE FROM logs WHERE function_id = ?`, [functionId]);
-
-        for (const log of logs) {
+        if (summary) {
             this.db.run(
-                `INSERT INTO logs (function_id, line, text, level, file_path, discovered_at, last_seen_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                [functionId, log.line, log.text, log.level, log.filePath, now, now]
+                `UPDATE sessions SET ended_at = ?, summary = ? WHERE id = ?`,
+                [now, summary, sessionId]
+            );
+        } else {
+            this.db.run(
+                `UPDATE sessions SET ended_at = ? WHERE id = ?`,
+                [now, sessionId]
             );
         }
     }
 
-    /** Get logs for a function */
-    getLogsByFunction(qualifiedName: string): LogStatement[] {
-        const rows = this.db.exec(
-            `SELECT l.line, l.text, l.level, l.file_path
-             FROM logs l
-             JOIN functions f ON l.function_id = f.id
-             WHERE f.qualified_name = ?
-             ORDER BY l.line`,
-            [qualifiedName]
-        );
-        if (!rows.length) return [];
-        return rows[0].values.map(([line, text, level, fp]) => ({
-            line: line as number,
-            text: text as string,
-            level: level as import('../types').LogLevel,
-            filePath: fp as string,
-        }));
+    /** End the latest active (un-ended) session */
+    endLatestSession(summary?: string): void {
+        const latest = this.getLatestSession();
+        if (latest && !latest.ended_at) {
+            this.endSession(latest.id, summary);
+        }
     }
 
-    /** Get functions that contain a log matching the given text (for debug-from-log) */
-    findFunctionsByLogText(searchText: string): Array<{ fn: StoredFunction; log: LogStatement }> {
+    getLatestSession(): Session | null {
         const rows = this.db.exec(
-            `SELECT f.id, f.qualified_name, f.name, f.file_path, f.line, f.end_line,
-                    f.signature, f.is_entry_point, f.parser_confidence, f.discovered_at,
-                    f.last_seen_at, f.file_hash,
-                    l.line as log_line, l.text, l.level, l.file_path as log_file
-             FROM logs l
-             JOIN functions f ON l.function_id = f.id
-             WHERE l.text LIKE ?`,
-            [`%${searchText}%`]
+            `SELECT id, summary, started_at, ended_at FROM sessions ORDER BY id DESC LIMIT 1`
         );
-        if (!rows.length) return [];
-        return rows[0].values.map(r => ({
-            fn: this.rowToFunction(r.slice(0, 12)),
-            log: {
-                line: r[12] as number,
-                text: r[13] as string,
-                level: r[14] as import('../types').LogLevel,
-                filePath: r[15] as string,
-            },
-        }));
+        if (!rows.length || !rows[0].values.length) return null;
+        return this.rowToSession(rows[0].values[0]);
     }
 
-    /** Get total log count */
-    getLogCount(): number {
-        const rows = this.db.exec(`SELECT COUNT(*) FROM logs`);
+    getSessions(limit: number = 20): Session[] {
+        const rows = this.db.exec(
+            `SELECT id, summary, started_at, ended_at FROM sessions ORDER BY id DESC LIMIT ?`,
+            [limit]
+        );
+        if (!rows.length) return [];
+        return rows[0].values.map(r => this.rowToSession(r));
+    }
+
+    getSessionCount(): number {
+        const rows = this.db.exec(`SELECT COUNT(*) FROM sessions`);
         return (rows[0]?.values[0]?.[0] as number) ?? 0;
     }
 
-    // ── Flow storage ─────────────────────────────────────────────────
+    // ── Memories (drawers) ───────────────────────────────────────────
 
-    /** Store a resolved flow */
-    storeFlow(flow: CodeFlow): void {
+    addMemory(
+        content: string,
+        options: {
+            sessionId?: number;
+            room?: string;
+            wing?: string;
+            importance?: number;
+            source?: string;
+        } = {}
+    ): number {
         const now = new Date().toISOString();
-        const entryRows = this.db.exec(
-            `SELECT id FROM functions WHERE qualified_name = ?`,
-            [flow.entryPoint.qualifiedName]
-        );
-        const entryId = entryRows.length ? (entryRows[0].values[0][0] as number) : null;
-
         this.db.run(
-            `INSERT OR REPLACE INTO flows (name, entry_point_id, chain_json, generated_at)
-             VALUES (?, ?, ?, ?)`,
-            [flow.name, entryId, JSON.stringify(flow.chain), now]
+            `INSERT INTO memories (content, session_id, room, wing, importance, source, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+                content,
+                options.sessionId ?? null,
+                options.room ?? 'general',
+                options.wing ?? 'global',
+                options.importance ?? 3,
+                options.source ?? 'agent',
+                now,
+            ]
         );
+        const rows = this.db.exec(`SELECT last_insert_rowid()`);
+        return rows[0].values[0][0] as number;
     }
 
-    /** Get all stored flows */
-    getFlows(): Array<{ name: string; entryPoint: string | null; chainLength: number; generatedAt: string }> {
+    searchMemories(query: string, limit: number = 20): Memory[] {
         const rows = this.db.exec(
-            `SELECT fl.name, f.qualified_name, fl.chain_json, fl.generated_at
-             FROM flows fl
-             LEFT JOIN functions f ON fl.entry_point_id = f.id`
+            `SELECT id, content, session_id, room, wing, importance, source, created_at
+             FROM memories WHERE content LIKE ?
+             ORDER BY importance DESC, created_at DESC LIMIT ?`,
+            [`%${query}%`, limit]
         );
         if (!rows.length) return [];
-        return rows[0].values.map(([name, ep, chain, gen]) => ({
-            name: name as string,
-            entryPoint: ep as string | null,
-            chainLength: (JSON.parse(chain as string) as FlowEdge[]).length,
-            generatedAt: gen as string,
-        }));
+        return rows[0].values.map(r => this.rowToMemory(r));
     }
 
-    // ── Ingest from pipeline results ─────────────────────────────────
+    getMemories(options: {
+        room?: string;
+        wing?: string;
+        sessionId?: number;
+        minImportance?: number;
+        limit?: number;
+    } = {}): Memory[] {
+        const conditions: string[] = [];
+        const params: SqlValue[] = [];
 
-    /** Ingest a complete analysis into the store */
-    ingestAnalysis(symbolTable: SymbolTable, flows: CodeFlow[], parserType: string = 'ts-morph'): void {
-        const confidence = parserType === 'ts-morph' ? 1.0 : 0.7;
-
-        // Map qualified names to DB IDs
-        const funcIdMap = new Map<string, number>();
-
-        // Ingest all functions
-        for (const [, parsed] of symbolTable.files) {
-            for (const fn of parsed.functions) {
-                const id = this.upsertFunction(fn, parsed.hash, confidence);
-                funcIdMap.set(fn.qualifiedName, id);
-                // Ingest logs
-                if (fn.logs.length > 0) {
-                    this.upsertLogs(id, fn.logs);
-                }
-            }
-            // Track the file
-            this.upsertFile(parsed.filePath, parsed.language, parsed.hash);
+        if (options.room) {
+            conditions.push(`room = ?`);
+            params.push(options.room);
+        }
+        if (options.wing) {
+            conditions.push(`wing = ?`);
+            params.push(options.wing);
+        }
+        if (options.sessionId) {
+            conditions.push(`session_id = ?`);
+            params.push(options.sessionId);
+        }
+        if (options.minImportance) {
+            conditions.push(`importance >= ?`);
+            params.push(options.minImportance);
         }
 
-        // Ingest call edges with temporal tracking
-        for (const [, parsed] of symbolTable.files) {
-            for (const fn of parsed.functions) {
-                const callerId = funcIdMap.get(fn.qualifiedName);
-                if (!callerId) continue;
+        const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+        const rows = this.db.exec(
+            `SELECT id, content, session_id, room, wing, importance, source, created_at
+             FROM memories ${where}
+             ORDER BY importance DESC, created_at DESC LIMIT ?`,
+            [...params, options.limit ?? 50]
+        );
+        if (!rows.length) return [];
+        return rows[0].values.map(r => this.rowToMemory(r));
+    }
 
-                const validCalleeIds = new Set<number>();
-                for (const calleeName of fn.calls) {
-                    // Try to find the callee in our symbol table
-                    const calleeId = funcIdMap.get(calleeName);
-                    if (calleeId) {
-                        this.upsertCall(callerId, calleeId);
-                        validCalleeIds.add(calleeId);
-                    }
-                }
-                // Invalidate removed calls (temporal close)
-                this.invalidateCallsFrom(callerId, validCalleeIds);
-            }
-        }
+    getTopMemories(limit: number = 15): Memory[] {
+        const rows = this.db.exec(
+            `SELECT id, content, session_id, room, wing, importance, source, created_at
+             FROM memories ORDER BY importance DESC, created_at DESC LIMIT ?`,
+            [limit]
+        );
+        if (!rows.length) return [];
+        return rows[0].values.map(r => this.rowToMemory(r));
+    }
 
-        // Ingest flows
-        for (const flow of flows) {
-            this.storeFlow(flow);
-        }
+    getMemoryCount(): number {
+        const rows = this.db.exec(`SELECT COUNT(*) FROM memories`);
+        return (rows[0]?.values[0]?.[0] as number) ?? 0;
+    }
+
+    getRooms(): string[] {
+        const rows = this.db.exec(`SELECT DISTINCT room FROM memories ORDER BY room`);
+        if (!rows.length) return [];
+        return rows[0].values.map(r => r[0] as string);
+    }
+
+    getWings(): string[] {
+        const rows = this.db.exec(`SELECT DISTINCT wing FROM memories ORDER BY wing`);
+        if (!rows.length) return [];
+        return rows[0].values.map(r => r[0] as string);
+    }
+
+    // ── Entities ─────────────────────────────────────────────────────
+
+    upsertEntity(name: string, entityType: string, properties: Record<string, unknown> = {}): void {
+        const now = new Date().toISOString();
+        this.db.run(
+            `INSERT INTO entities (name, entity_type, properties, created_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(name) DO UPDATE SET
+                entity_type = excluded.entity_type,
+                properties = excluded.properties`,
+            [name, entityType, JSON.stringify(properties), now]
+        );
+    }
+
+    getEntity(name: string): Entity | null {
+        const rows = this.db.exec(
+            `SELECT id, name, entity_type, properties, created_at FROM entities WHERE name = ?`,
+            [name]
+        );
+        if (!rows.length || !rows[0].values.length) return null;
+        return this.rowToEntity(rows[0].values[0]);
+    }
+
+    getEntitiesByType(entityType: string): Entity[] {
+        const rows = this.db.exec(
+            `SELECT id, name, entity_type, properties, created_at FROM entities WHERE entity_type = ?`,
+            [entityType]
+        );
+        if (!rows.length) return [];
+        return rows[0].values.map(r => this.rowToEntity(r));
+    }
+
+    getAllEntities(): Entity[] {
+        const rows = this.db.exec(
+            `SELECT id, name, entity_type, properties, created_at FROM entities ORDER BY entity_type, name`
+        );
+        if (!rows.length) return [];
+        return rows[0].values.map(r => this.rowToEntity(r));
+    }
+
+    getEntityCount(): number {
+        const rows = this.db.exec(`SELECT COUNT(*) FROM entities`);
+        return (rows[0]?.values[0]?.[0] as number) ?? 0;
     }
 
     // ── Stats ────────────────────────────────────────────────────────
 
-    /** Get summary stats for the knowledge store */
     getStats(): {
-        functionCount: number;
-        fileCount: number;
-        callEdgeCount: number;
-        logCount: number;
-        flowCount: number;
-        factCount: number;
-        entryPointCount: number;
+        sessionCount: number;
+        memoryCount: number;
+        entityCount: number;
+        tripleCount: number;
+        rooms: string[];
+        wings: string[];
     } {
-        const count = (sql: string): number => {
-            const r = this.db.exec(sql);
-            return (r[0]?.values[0]?.[0] as number) ?? 0;
-        };
         return {
-            functionCount: count(`SELECT COUNT(*) FROM functions`),
-            fileCount: count(`SELECT COUNT(*) FROM files`),
-            callEdgeCount: count(`SELECT COUNT(*) FROM calls WHERE valid_to IS NULL`),
-            logCount: count(`SELECT COUNT(*) FROM logs`),
-            flowCount: count(`SELECT COUNT(*) FROM flows`),
-            factCount: count(`SELECT COUNT(*) FROM facts WHERE valid_to IS NULL`),
-            entryPointCount: count(`SELECT COUNT(*) FROM functions WHERE is_entry_point = 1`),
+            sessionCount: this.getSessionCount(),
+            memoryCount: this.getMemoryCount(),
+            entityCount: this.getEntityCount(),
+            tripleCount: this.getTripleCount(),
+            rooms: this.getRooms(),
+            wings: this.getWings(),
         };
     }
 
-    /** Get language breakdown */
-    getLanguageBreakdown(): Map<string, number> {
-        const rows = this.db.exec(
-            `SELECT language, COUNT(*) FROM files GROUP BY language ORDER BY COUNT(*) DESC`
-        );
-        const result = new Map<string, number>();
-        if (rows.length) {
-            for (const [lang, count] of rows[0].values) {
-                result.set(lang as string, count as number);
-            }
-        }
-        return result;
+    private getTripleCount(): number {
+        const rows = this.db.exec(`SELECT COUNT(*) FROM triples WHERE valid_to IS NULL`);
+        return (rows[0]?.values[0]?.[0] as number) ?? 0;
     }
 
     // ── Internal helpers ─────────────────────────────────────────────
 
-    private rowToFunction(row: unknown[]): StoredFunction {
+    private rowToSession(row: unknown[]): Session {
         return {
             id: row[0] as number,
-            qualifiedName: row[1] as string,
-            name: row[2] as string,
-            filePath: row[3] as string,
-            line: row[4] as number,
-            endLine: row[5] as number,
-            signature: row[6] as string,
-            isEntryPoint: (row[7] as number) === 1,
-            parserConfidence: row[8] as number,
-            discoveredAt: row[9] as string,
-            lastSeenAt: row[10] as string,
-            fileHash: row[11] as string,
+            summary: row[1] as string,
+            startedAt: row[2] as string,
+            endedAt: row[3] as string | null,
+        };
+    }
+
+    private rowToMemory(row: unknown[]): Memory {
+        return {
+            id: row[0] as number,
+            content: row[1] as string,
+            sessionId: row[2] as number | null,
+            room: row[3] as string,
+            wing: row[4] as string,
+            importance: row[5] as number,
+            source: row[6] as string,
+            createdAt: row[7] as string,
+        };
+    }
+
+    private rowToEntity(row: unknown[]): Entity {
+        return {
+            id: row[0] as number,
+            name: row[1] as string,
+            entityType: row[2] as string,
+            properties: row[3] as string,
+            createdAt: row[4] as string,
         };
     }
 }
+

@@ -11,6 +11,23 @@ const ALWAYS_IGNORE = new Set([
     '.idea', '.vs',
 ]);
 
+/** Default test directory patterns — excluded unless user explicitly wants them */
+const DEFAULT_TEST_DIRS = new Set([
+    'test', 'tests', '__tests__', '__test__',
+    'androidTest', 'testFixtures',
+    'spec', 'specs',
+    'e2e', 'integration-tests', 'unit-tests',
+]);
+
+/** Test file patterns — individual files that are clearly tests */
+const TEST_FILE_PATTERNS = [
+    /(?:^|[/\\])test[_-].*\.\w+$/i,          // test_foo.py, test-bar.js
+    /(?:^|[/\\]).*[._-]test\.\w+$/i,          // foo_test.go, bar.test.ts
+    /(?:^|[/\\]).*\.spec\.\w+$/i,             // foo.spec.ts
+    /(?:^|[/\\]).*Test\.(?:java|kt|cs)$/,     // FooTest.java, BarTest.kt
+    /(?:^|[/\\]).*Tests\.(?:java|kt|cs)$/,    // FooTests.java
+];
+
 /** File extensions we know how to parse or want to scan */
 const CODE_EXTENSIONS = new Set([
     // TS/JS
@@ -99,6 +116,9 @@ export async function walkDirectory(config: CodeFlowConfig): Promise<WalkedFile[
                 if (ALWAYS_IGNORE.has(entry.name)) {
                     continue;
                 }
+                if (DEFAULT_TEST_DIRS.has(entry.name)) {
+                    continue;
+                }
                 if (matchesGlob(relativePath, config.excludePatterns)) {
                     continue;
                 }
@@ -109,6 +129,9 @@ export async function walkDirectory(config: CodeFlowConfig): Promise<WalkedFile[
                     continue;
                 }
                 if (matchesGlob(relativePath, config.excludePatterns)) {
+                    continue;
+                }
+                if (TEST_FILE_PATTERNS.some(p => p.test(relativePath))) {
                     continue;
                 }
                 results.push({
