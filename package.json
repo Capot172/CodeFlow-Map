@@ -1,18 +1,15 @@
 {
     "name": "codeflow-map",
     "displayName": "CodeFlow Map",
-    "description": "Analyze codebases, map code flows to .md files, and link functions to their log statements — a portable Copilot skill optimized for AI context.",
-    "version": "0.2.0",
+    "description": "A portable Copilot skill — agents and workflow skills for code flow mapping, structured development, and session management. No CLI engine — Copilot does the analysis.",
+    "version": "0.3.0",
     "license": "MIT",
     "bin": {
-        "codeflow-map": "./dist/cli.js"
+        "codeflow-map": "./bin/install.js"
     },
-    "main": "./dist/core/index.js",
-    "types": "./dist/core/index.d.ts",
     "files": [
-        "dist/",
         "agents/",
-        "commands/",
+        "skills/",
         "bin/",
         "README.md"
     ],
@@ -20,22 +17,7 @@
         "node": ">=18.0.0"
     },
     "scripts": {
-        "compile": "esbuild src/cli.ts --bundle --outfile=dist/cli.js --format=cjs --platform=node --sourcemap --external:ts-morph --external:sql.js",
-        "compile:types": "tsc -p tsconfig.json",
-        "watch": "npm run compile -- --watch",
-        "build": "npm run compile && npm run compile:types",
-        "test": "tsc -p tsconfig.json --noEmit && node --import tsx --test src/test/**/*.test.ts",
-        "lint": "eslint src/"
-    },
-    "devDependencies": {
-        "@types/node": "^20.11.0",
-        "esbuild": "^0.20.0",
-        "eslint": "^8.56.0",
-        "tsx": "^4.7.0",
-        "typescript": "^5.3.0"
-    },
-    "dependencies": {
-        "sql.js": "^1.11.0",
-        "ts-morph": "^22.0.0"
+        "install-local": "node bin/install.js install",
+        "install-global": "node bin/install.js install --global"
     }
 }

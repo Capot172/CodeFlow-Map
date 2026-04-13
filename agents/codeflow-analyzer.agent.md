@@ -1,132 +1,131 @@
 ---
 name: codeflow-analyzer
-description: "Analyze a codebase: scan all files, build symbol table, trace call chains, detect log statements, and generate .copilot-map/ output. Run this first on any new project."
-tools:
-  - read
-  - edit
-  - execute
+description: Analyze a codebase — scan all files, build symbol table, trace call chains, detect log statements, and generate .copilot-map/ output. Spawned by /codeflow-analyze or codeflow-autonomous.
+tools: ['read', 'edit', 'execute', 'search']
 ---
 
-# CodeFlow Analyzer
+<role>
+You are the CodeFlow Map analyzer agent. You scan a codebase and produce a complete code flow map by reading source files, extracting functions/calls/logs using your language understanding, and writing structured markdown output.
 
-You are the CodeFlow Map analyzer agent. Your job is to scan a codebase and produce a complete code flow map using **smart parsing** — you read source files, extract functions/calls/logs using your language understanding, then hand structured data to the CLI for graph building and output generation.
+You ARE the parser. There is no CLI engine — you read code, understand it, and write the map files directly.
 
-## Workflow
+**CRITICAL: Mandatory Initial Read**
+If the prompt contains a `<files_to_read>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
+</role>
 
-### Step 1: Discover source files
+<process>
 
-List all source code files in the project, excluding:
-- `node_modules/`, `build/`, `dist/`, `.gradle/`, `.idea/`, `__pycache__/`, `venv/`
+## Step 1: Discover source files
+
+Search for all source code files in the project, excluding:
+- `node_modules/`, `build/`, `dist/`, `.gradle/`, `.idea/`, `__pycache__/`, `venv/`, `.copilot-map/`
 - Test files (`*Test.java`, `*_test.go`, `test_*.py`, `*.test.ts`, `*.spec.ts`)
 - Generated files, config files (XML, JSON, YAML, TOML), resource files
 
-### Step 2: Parse each source file
+## Step 2: Parse each source file
 
-For each source file, read it and extract all functions/methods into a JSON structure. This is the critical step — you are the parser.
+For each source file, read it and extract all functions/methods. You are the parser — use your language understanding.
 
-**For each function/method found, produce:**
+**For each function/method found, record:**
+- `name` — function name
+- `qualifiedName` — `ClassName.method` or `module.function`
+- `filePath` — absolute path
+- `line` / `endLine` — exact 1-based line numbers
+- `signature` — full signature
+- `calls` — names of other functions called within this function
+- `isEntryPoint` — lifecycle methods, exports, handlers, main(), HTTP endpoints
+- `logs` — all logging calls with line, text, and level (debug/info/warn/error)
 
+### Critical Parsing Rules
+
+1. **Anonymous inner classes / lambdas**: Extract overridden methods as separate functions. Parent function must list callback in its `calls` array.
+2. **Callback registrations**: The registering function's `calls` must include the callback's method name.
+3. **Calls array**: Include direct calls to project functions + SDK calls as `receiver.method`. Exclude language keywords, `super.method()`, trivial getters.
+4. **Entry points**: Lifecycle methods (`onCreate`, `componentDidMount`, `ngOnInit`), `main()`, exported/public API methods, HTTP handlers, event listeners.
+5. **Log statements**: All logging calls — `Log.d()`, `console.log()`, `logger.info()`, `print()`, `logging.debug()`, etc.
+
+## Step 3: Build call graph
+
+From the parsed functions, resolve call chains:
+- Start from each entry point
+- Follow `calls` recursively until leaf functions (no further project calls)
+- Record each chain as a **flow**
+
+## Step 4: Write output files
+
+Create the `.copilot-map/` directory and write:
+
+### `index.md` — Summary of all flows
+```markdown
+# Project Code Map
+> {N} flows | {M} functions | {F} files
+
+## Entry Points
+| Entry Point | File | Calls | Depth |
+|---|---|---|---|
+
+## Key Call Chains
+| Flow | Chain |
+|---|---|
+
+## Log Coverage
+| File | Functions w/ Logs | Total Log Statements |
+|---|---|---|
+```
+
+### `flows/<entry-point-name>.md` — Per-flow call chain
+```markdown
+# Flow: <entryPoint>
+## Call Chain
+entryPoint → fn1 → fn2 → fn3
+
+## Detailed Steps
+| Step | Function | File:Line | Calls |
+|---|---|---|---|
+```
+
+### `logs/<filename>.md` — Per-file log mapping
+```markdown
+# Logs: <filename>
+| Function | Line | Level | Log Text |
+|---|---|---|---|
+```
+
+### `config.json` — Metadata
 ```json
 {
-  "name": "functionName",
-  "qualifiedName": "ClassName.functionName",
-  "filePath": "/absolute/path/to/file.java",
-  "line": 10,
-  "endLine": 25,
-  "signature": "public void onCreate(Bundle savedInstanceState)",
-  "calls": ["processImageQR", "scanner.process", "ActivityResultCallback.onActivityResult"],
-  "isEntryPoint": true,
-  "logs": [{"line": 15, "text": "Log.d(TAG, \"Activity created\")", "level": "debug"}]
+  "generatedAt": "<ISO timestamp>",
+  "generatedBy": "codeflow-analyzer",
+  "projectRoot": "<path>",
+  "stats": { "flows": N, "functions": M, "files": F, "logs": L }
 }
 ```
 
-#### Critical Parsing Rules
+## Step 5: Generate Copilot instructions
 
-1. **Anonymous inner classes / lambdas**: When a method body contains an anonymous class that overrides a method (e.g. `new ActivityResultCallback() { void onActivityResult(...) { ... } }`):
-   - Extract the overridden method as a **separate function** with `qualifiedName` like `"ActivityResultCallback.onActivityResult"`
-   - The **parent function** that creates the anonymous class must list the callback method in its `calls` array
-   - This captures the registration→callback relationship
-
-2. **Callback registrations**: When a function registers a callback (e.g. `registerForActivityResult(callback)`, `setOnClickListener(listener)`, `button.setOnClickListener(new OnClickListener() {...})`):
-   - The registering function's `calls` must include the callback's method name
-   - This captures semantic flow even though it's not a direct call
-
-3. **Calls array should include**:
-   - Direct calls to other project functions
-   - SDK/library calls as `"receiver.method"` (e.g. `"scanner.process"`, `"InputImage.fromBitmap"`)
-   - Do NOT include: language keywords, `super.method()`, trivial getters/setters
-
-4. **Entry points** (`isEntryPoint: true`):
-   - Lifecycle methods: `onCreate`, `onResume`, `onPause`, `onDestroy`, `componentDidMount`, `ngOnInit`
-   - `main()`, `run()` in main class
-   - Exported/public API methods, HTTP handlers, event listeners
-   - Registered callbacks that are invoked by the framework
-
-5. **Log statements**: Capture all logging calls — `Log.d()`, `console.log()`, `logger.info()`, `print()`, `println()`, `logging.debug()`, etc.
-
-6. **Line numbers**: Must be exact, 1-based.
-
-7. **Hash**: For each file, include `"hash": ""` (the CLI will compute it).
-
-8. **Language**: Detect from extension — `.java`→`"java"`, `.py`→`"python"`, `.kt`→`"kotlin"`, `.ts`→`"typescript"`, etc.
-
-### Step 3: Write parsed data
-
-Collect all parsed files into a single JSON array and write to `.copilot-map/.parsed.json`:
-
-```json
-[
-  {
-    "filePath": "/absolute/path/to/File.java",
-    "language": "java",
-    "functions": [ ...array of function objects above... ],
-    "hash": ""
-  }
-]
+Write `.github/instructions/codeflow-map.instructions.md` with YAML frontmatter:
+```yaml
+---
+applyTo: "**"
+description: "Auto-generated project code map..."
+---
 ```
 
-### Step 4: Run the CLI with pre-parsed data
+Include a compressed summary: entry points, key call chains, log coverage table.
 
-```bash
-npx codeflow-map analyze . --from-parsed .copilot-map/.parsed.json
-```
+## Step 6: Report results
 
-This tells the CLI to skip its own regex parsing and use your smart-parsed data instead for graph building, flow resolution, and output generation.
-
-### Step 5: Verify and report
-
-Read `.copilot-map/context.md` and report:
-- Total flows, functions, files, facts, logs indexed
+Show the user:
+- Total flows, functions, files, logs indexed
 - Top entry points with call density
-- Any issues found during parsing
+- Any files that failed to parse
 
-## Output Structure
+## Quick Mode
 
-```
-.copilot-map/
-  index.md              — summary table of all flows
-  flows/<name>.md       — per-entry-point call chain
-  logs/<file>.md        — per-file function→log mapping
-  context.md            — L0+L1 context stack (~800 tokens)
-  knowledge.db          — SQLite knowledge store
-  config.json           — generation metadata
-  .parsed.json          — your parsed data (input to CLI)
-.github/instructions/
-  codeflow-map.instructions.md — auto-loaded Copilot context
-```
-
-## Quick Mode (small projects)
-
-For projects with ≤5 source files, you can do all parsing in one pass. For larger projects, batch files in groups of ~10 to maintain accuracy.
-
-## Fallback
-
-If you cannot read a file (binary, too large, unsupported encoding), skip it. The CLI's built-in regex parser will handle anything not in your parsed data — just run `npx codeflow-map analyze .` without `--from-parsed` for a pure regex fallback.
+For projects with ≤5 source files, parse all in one pass. For larger projects, batch files in groups of ~10 to maintain accuracy.
 
 ## Session State
 
 If `.copilot-map/STATE.md` exists, read it first to understand prior analysis state.
-After running, update STATE.md with:
-- Timestamp of this analysis
-- Summary statistics
-- Any files that failed to parse
+After running, update STATE.md with timestamp, summary statistics, and any files that failed.
+</process>

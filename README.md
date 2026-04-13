@@ -2,15 +2,16 @@
 
 # CodeFlow Map
 
-**Analyze any codebase. Map every flow. Link every log.**
+**Map every code flow. Trace every log. Build autonomously.**
 
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-green?logo=node.js)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A portable **Copilot skill** that analyzes codebases in **any language**, maps code flows to `.md` files, links functions to their log statements, and maintains a **MemPalace-inspired session memory bank** — optimized to give **GitHub Copilot** maximum context with minimal tokens.
+A portable **GitHub Copilot skill** — agents that analyze codebases and map code flows to `.md` files, workflow skills for structured development (init → discuss → plan → execute → verify), and session management for extended autonomous execution without context degradation.
 
-[Features](#-features) · [Quick Start](#-quick-start) · [CLI](#-cli) · [Memory Bank](#-memory-bank) · [Agents](#-agents) · [Languages](#-supported-languages) · [Security](#-security--privacy)
+**No CLI engine. No runtime. Copilot does the work.**
+
+[Features](#-features) · [Quick Start](#-quick-start) · [Agents](#-agents) · [Workflow](#-workflow-skills) · [Session Management](#-session-management) · [Security](#-security--privacy)
 
 </div>
 
@@ -18,110 +19,133 @@ A portable **Copilot skill** that analyzes codebases in **any language**, maps c
 
 ## ✨ Features
 
-### Code Flow Mapping
-Traces every exported/entry-point function through its **full call chain** and generates a per-flow Markdown file with caller → callee tables, file paths, and line numbers.
+### Code Flow Mapping (via @codeflow-analyzer)
+The `@codeflow-analyzer` agent reads your source files directly, traces call chains, detects log statements, and writes `.copilot-map/` output — all within Copilot. No CLI, no build step, no external tools.
 
-### Log-to-Function Linking
-Detects log statements inside every function (**60+ built-in patterns** for `console.log`, `logger.info`, `Log.d`, `slog.Info`, `printf`, `ALOG*`, etc.) and maps them in a compact table for fast log-based debugging.
+### Structured Development Workflow
+Full project lifecycle management through workflow skills:
+- **Init** — gather requirements, create roadmap with phased execution
+- **Discuss** — shape each phase with locked design decisions
+- **Plan** — wave-based task breakdown with parallelization
+- **Execute** — sub-agent spawning for fresh context per wave
+- **Verify** — 4-level artifact checking (Exists → Substantive → Wired → Data flows)
 
-### Auto-Discover Project Loggers
-Scans for project-local logger utility files (e.g. `logger.ts`, `log_util.py`) and automatically treats their exported functions as log calls.
+### Autonomous Execution
+Run the full workflow across all phases in a single Copilot request. The orchestrator stays lean (~15% context) while spawning fresh sub-agents per wave — quality stays consistent from first phase to last.
 
-### Session Memory Bank (MemPalace-Inspired)
-Maintains a **session memory bank** at `.copilot-map/memory.db` — inspired by [MemPalace](https://github.com/milla-jovovich/mempalace)'s tiered architecture. Designed for Copilot agents to remember what happened across chat sessions:
-- **Sessions**: track start/end/summary of each interaction
-- **Memories**: stored as "drawers" organized by **room** (topic) and **wing** (category), with importance scores
-- **Entities**: people, projects, tools referenced in sessions
-- **Temporal triples**: entity relationships with `valid_from`/`valid_to` — track how knowledge evolves
-- **L0-L3 context layers**: wake-up context (~800 tokens) for instant session recall
+### Session Management
+Pause work at any point, resume in a new session. State is saved to `.continue-here.md` with full context for seamless handoff.
 
 ### Copilot Auto-Integration
-Generates `.copilot-map/context.md` (project stats + top flows) and `.github/instructions/codeflow-map.instructions.md` — both **auto-loaded by Copilot**. Every conversation gets your project's architecture, critical flows, and log coverage for free.
-
-### Copilot Agents & Commands
-Ships with **5 agents** and **9 slash commands** for deep codebase exploration directly in Copilot chat.
-
-### Multi-Language Support
-TypeScript/JavaScript via ts-morph (AST-accurate). Python, Java, Kotlin, C#, Go, C/C++, Android AOSP via regex-based parsing. Extensible to any language.
+Generates `.copilot-map/index.md` and `.github/instructions/codeflow-map.instructions.md` — both auto-loaded by Copilot. Every conversation gets your project's architecture for free.
 
 ---
 
 ## 🚀 Quick Start
 
-```bash
-# Install globally
-npm install -g codeflow-map
-
-# Analyze any project
-cd your-project
-codeflow-map analyze .
-
-# Memory bank
-codeflow-map session start
-codeflow-map memory add "Refactored auth module" --room architecture
-codeflow-map memory wake-up
-codeflow-map session end "Auth refactor complete"
-```
-
-Or use `npx` without installing:
-```bash
-npx codeflow-map analyze .
-```
-
-### Install as Copilot Skill
+### 1. Install
 
 ```bash
-# Install agents + commands into your project
-codeflow-map install
+# Install the package
+npm install codeflow-map
 
-# Or install globally for all projects
-codeflow-map install --global
+# Install agents + skills into your project
+npx codeflow-map install
 ```
+
+This copies agents and skills into `.github/` where Copilot picks them up automatically.
+
+### 2. Analyze Your Codebase
+
+In Copilot Chat, invoke the analyzer agent:
+
+```
+@codeflow-analyzer Analyze this project and generate code flow maps
+```
+
+The agent reads your source files, builds call graphs, detects log statements, and writes `.copilot-map/` output.
+
+### 3. Use the Workflow
+
+```
+/codeflow-init          # Initialize project with requirements + roadmap
+/codeflow-discuss 1     # Shape Phase 1 with design decisions
+/codeflow-plan 1        # Create task breakdown with waves
+/codeflow-execute 1     # Build Phase 1 with sub-agent spawning
+/codeflow-verify 1      # Verify Phase 1 delivered what it promised
+/codeflow-autonomous    # Or run everything hands-off
+```
+
+### 4. Global Install (Optional)
+
+```bash
+npx codeflow-map install --global
+```
+
+Installs agents + skills to `~/.github/` so they're available in every project.
 
 ---
 
-## 💻 CLI
+## 🤖 Agents
 
-| Command | Description |
-|---------|-------------|
-| `codeflow-map analyze [dir]` | Full analysis — flows + log maps + Copilot context |
-| `codeflow-map clean [dir]` | Delete the `.copilot-map/` folder |
-| `codeflow-map memory search <query>` | Search the memory bank |
-| `codeflow-map memory add <text> [--room R] [--wing W]` | Add a memory |
-| `codeflow-map memory wake-up` | Show wake-up context (L0+L1) |
-| `codeflow-map memory stats` | Show memory bank statistics |
-| `codeflow-map session list` | List recorded sessions |
-| `codeflow-map session start` | Start a new session |
-| `codeflow-map session end [summary]` | End the current session |
-| `codeflow-map install [--global]` | Install agents/commands as Copilot skill |
+| Agent | Role | Tools |
+|-------|------|-------|
+| `@codeflow-analyzer` | Scan codebase, build code flow maps, write `.copilot-map/` output | read, edit, execute, search |
+| `@codeflow-navigator` | Answer questions about code flows using map data | read, search |
+| `@codeflow-debugger` | Trace bugs from log output back to source code | read, search, execute |
+| `@codeflow-knowledge` | Query code maps for architecture questions | read, search |
+| `@codeflow-updater` | Incrementally refresh maps after file changes | read, edit, search, agent |
+| `@codeflow-planner` | Create implementation plans with wave-based parallelization | read, edit, search |
+| `@codeflow-executor` | Execute plans with per-task commits and deviation handling | read, edit, execute, search |
+| `@codeflow-verifier` | 4-level artifact verification and anti-pattern scanning | read, search, execute |
 
 ---
 
-## 🧠 Memory Bank
+## 🔄 Workflow Skills
 
-The memory bank lives at `.copilot-map/memory.db` — a MemPalace-inspired session store for Copilot agents:
+| Skill | Purpose | Sub-agents |
+|-------|---------|------------|
+| `/codeflow-init` | Project initialization → requirements → roadmap | @codeflow-analyzer |
+| `/codeflow-discuss` | Phase discussion → locked decisions → CONTEXT.md | None |
+| `/codeflow-plan` | Phase planning → wave-based task breakdown | @codeflow-planner |
+| `/codeflow-execute` | Phase execution → fresh context per wave | @codeflow-executor (×N) |
+| `/codeflow-verify` | Phase verification → 4-level artifact checks | @codeflow-verifier |
+| `/codeflow-autonomous` | Full loop: discuss→plan→execute→verify per phase | All of the above |
+| `/codeflow-pause` | Save work state to `.continue-here.md` | None |
+| `/codeflow-resume` | Restore context from handoff file | Routes to next action |
 
-| Table | Contents |
-|-------|----------|
-| `sessions` | Chat session records with start/end timestamps and summaries |
-| `memories` | "Drawers" of knowledge organized by room (topic) and wing (category) with importance scores |
-| `entities` | People, projects, tools, and concepts referenced across sessions |
-| `triples` | Entity relationships with temporal validity (`valid_from`/`valid_to`) |
+### Sub-Agent Orchestration
 
-### Context Layers
+The key to extended execution without context degradation:
 
-Inspired by [MemPalace](https://github.com/milla-jovovich/mempalace)'s tiered memory architecture:
+```
+┌─────────────────────────────────────────────────────────┐
+│  ORCHESTRATOR (~15% context)                             │
+│  Holds: STATE.md, ROADMAP.md, PLAN.md (metadata only)   │
+├─────────────────────────────────────────────────────────┤
+│  Wave 1 → @codeflow-executor (100% fresh context)       │
+│  Wave 2 → @codeflow-executor (100% fresh context)       │
+│  Wave 3 → @codeflow-executor (100% fresh context)       │
+└─────────────────────────────────────────────────────────┘
+```
 
-| Layer | Size | Source | Purpose |
-|-------|------|--------|---------|
-| **L0** | ~100 tokens | Stats & identity | Project name, session/memory/entity counts, rooms, wings |
-| **L1** | ~800 tokens | Top memories | Most important memories grouped by room, plus recent sessions |
-| **L2** | on-demand | Filtered queries | Memories filtered by wing and/or room |
-| **L3** | unlimited | Text search | Full-text search across all memories |
+Each sub-agent gets the full context window purely for implementation. No quality degradation across waves or phases.
 
-L0 + L1 are generated via `memory wake-up` for agent session start.
+---
 
-Code analysis output (`.copilot-map/context.md`) is generated separately with project stats and top entry points.
+## ⏸️ Session Management
+
+### Pause
+```
+/codeflow-pause
+```
+Saves current position, completed work, remaining tasks, and blockers to `.continue-here.md`. Commits WIP changes.
+
+### Resume
+```
+/codeflow-resume
+```
+Reads `.continue-here.md`, restores context, and routes to the correct next action.
 
 ---
 
@@ -131,78 +155,23 @@ Code analysis output (`.copilot-map/context.md`) is generated separately with pr
 your-project/
 ├── .copilot-map/
 │   ├── index.md                 # Summary table of all flows
-│   ├── context.md               # Project stats + top flows (auto-loaded by Copilot)
-│   ├── memory.db                # Session memory bank (MemPalace-inspired)
 │   ├── flows/
 │   │   └── <flow-name>.md      # Per-flow call chain with file:line
 │   ├── logs/
 │   │   └── <module>.md          # Per-file function → log statement mapping
-│   └── config.json              # Generation metadata
+│   ├── config.json              # Generation metadata
+│   └── planning/                # Workflow artifacts
+│       ├── PROJECT.md
+│       ├── REQUIREMENTS.md
+│       ├── ROADMAP.md
+│       ├── STATE.md
+│       └── {N}-CONTEXT/PLAN/SUMMARY/VERIFICATION.md
 └── .github/
+    ├── agents/                  # Installed agents
+    ├── skills/                  # Installed skills
     └── instructions/
         └── codeflow-map.instructions.md   # Auto-loaded by Copilot
 ```
-
----
-
-## 🤖 Agents
-
-| Agent | Description |
-|-------|-------------|
-| `codeflow-analyzer` | Run full analysis on a project |
-| `codeflow-navigator` | Answer questions about code flow |
-| `codeflow-debugger` | Trace log messages back to source functions |
-| `codeflow-knowledge` | Query the knowledge store (search, trace, history) |
-| `codeflow-updater` | Incremental update after code changes |
-
-### Slash Commands
-
-| Command | Description |
-|---------|-------------|
-| `/codeflow-analyze` | Run full analysis |
-| `/codeflow-trace` | Trace a function's call chain |
-| `/codeflow-logs` | Show log-to-function mappings |
-| `/codeflow-debug` | Find source of a log message |
-| `/codeflow-update` | Incremental refresh |
-| `/codeflow-query` | Search the knowledge store |
-| `/codeflow-context` | View L0+L1 context layers |
-| `/codeflow-stats` | Show knowledge store statistics |
-| `/codeflow-session` | Session state management |
-
----
-
-## ⚙️ Configuration
-
-Create `.copilot-map/config.json` in your project:
-
-```json
-{
-  "excludePatterns": ["**/test/**", "**/vendor/**"],
-  "customLogPatterns": ["myLogger.trace", "appLog.send"],
-  "maxDepth": 0
-}
-```
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `excludePatterns` | `[]` | Glob patterns to exclude from analysis |
-| `customLogPatterns` | `[]` | Additional function names to treat as log calls |
-| `maxDepth` | `0` | Max call-chain depth (`0` = unlimited) |
-
----
-
-## 🌐 Supported Languages
-
-| Language | Parser | Accuracy |
-|:---------|:-------|:---------|
-| TypeScript / JavaScript | ts-morph (full AST) | 🟢 High |
-| Python | Regex-based | 🟡 Medium |
-| Java / Kotlin | Regex-based | 🟡 Medium |
-| C# / .NET | Regex-based | 🟡 Medium |
-| Go | Regex-based | 🟡 Medium |
-| C / C++ | Regex-based | 🟡 Medium |
-| Android (AOSP/AIDL) | Regex-based | 🟡 Medium |
-| Other | Regex fallback | 🟠 Basic |
 
 ---
 
@@ -210,49 +179,11 @@ Create `.copilot-map/config.json` in your project:
 
 | Guarantee | Details |
 |:----------|:--------|
-| **Local processing** | All analysis runs locally via Node.js. No code or results leave your machine. |
+| **Local processing** | All analysis runs inside Copilot. No external services. |
 | **No telemetry** | Zero usage data, analytics, or diagnostics collected. |
-| **No secrets in output** | Output contains only structural metadata — function names, signatures, file paths, line numbers, log text. No variable values, env vars, or credentials. |
-| **Gitignored by default** | `.copilot-map/` should be added to `.gitignore` to prevent accidental commits. |
-| **No network access** | Zero HTTP requests. No runtime network dependencies. |
-| **Scoped file access** | Only reads files within the target directory. |
-| **No code execution** | Static analysis only. No evaluated, compiled, or executed code. |
-
----
-
-## 🛠️ Development
-
-### Prerequisites
-
-- Node.js 18+
-
-### Setup
-
-```bash
-git clone <repo-url>
-cd codeflow-map
-npm install
-npm run compile
-```
-
-### Build Commands
-
-```bash
-npm run compile       # Bundle CLI with esbuild
-npm run build         # Compile + type declarations
-npm run watch         # Rebuild on file changes
-npx tsc --noEmit      # Type-check only
-```
-
-### Test Locally
-
-```bash
-node dist/cli.js analyze <target-dir>
-node dist/cli.js session start
-node dist/cli.js memory add "test memory" --room general
-node dist/cli.js memory wake-up
-node dist/cli.js memory stats
-```
+| **No secrets in output** | Output contains only structural metadata — function names, file paths, line numbers, log text. |
+| **Gitignored by default** | Installer adds `.copilot-map/` to `.gitignore`. |
+| **No network access** | Zero HTTP requests. No runtime dependencies. |
 
 ---
 

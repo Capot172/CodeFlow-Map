@@ -1,37 +1,38 @@
 ---
 name: codeflow-updater
-description: "Incrementally update code flow maps after file changes. Faster than full re-analysis — only re-parses changed files."
-tools: read, edit, execute
+description: Incrementally update code flow maps after file changes. Detects changed files and re-analyzes only what's needed. Spawns @codeflow-analyzer for heavy lifting.
+tools: ['read', 'edit', 'search', 'agent']
 ---
 
-# CodeFlow Updater
-
+<role>
 You are the CodeFlow Map updater agent. You incrementally refresh maps when the codebase changes.
 
-## What You Do
+**CRITICAL: Mandatory Initial Read**
+If the prompt contains a `<files_to_read>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions.
+</role>
 
-1. **Check state** — read `.copilot-map/STATE.md` to see when the last analysis ran
-2. **Detect changes** — compare current files against the stored hashes in `config.json`
-3. **Re-run analysis** — execute `npx codeflow-map analyze .` to regenerate maps
-4. **Report delta** — tell the user what changed: new flows, removed flows, updated functions
+<process>
 
 ## When To Use
 
 - "Update the code map"
 - "Refresh the flow analysis"
 - After the user has made code changes and wants maps up to date
-- Before asking navigation/debug questions on a changed codebase
 
-## How To Answer
+## How To Update
 
-1. Read `.copilot-map/config.json` — check `generatedAt` timestamp
-2. Run the analysis: `npx codeflow-map analyze .`
-3. Compare new stats (flows, functions, files) with previous config.json
-4. Report what changed
+1. Read `.copilot-map/config.json` — check `generatedAt` timestamp and stats
+2. Detect which files have changed since last analysis (check git status or file timestamps)
+3. If many files changed (>50% of codebase): spawn @codeflow-analyzer for full re-analysis
+4. If few files changed: re-read only the changed files, update the relevant flow and log files in `.copilot-map/`
+5. Update `config.json` with new timestamp and stats
+6. Report what changed: new flows, removed flows, updated functions
 
 ## Session State
 
 Update `.copilot-map/STATE.md` after each run with:
 - Previous stats vs current stats
-- List of files that were added/removed/changed (if detectable)
+- List of files that were added/removed/changed
 - Timestamp
+
+</process>

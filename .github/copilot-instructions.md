@@ -2,7 +2,9 @@
 
 ## Project Context
 
-This is **CodeFlow Map**, a portable Copilot skill (TypeScript). It analyzes codebases in any language, maps code flows to `.md` files, and links functions to their log statements — optimized for Copilot AI context (max info, min tokens). Distributed as an npm package with CLI + agent/command `.md` files.
+This is **CodeFlow Map**, a portable Copilot skill (npm package). It provides **agents** that analyze codebases and map code flows to `.md` files, **workflow skills** for structured development (init → discuss → plan → execute → verify), and **session management** (pause/resume) for extended autonomous execution without context degradation.
+
+There is **no CLI engine** — Copilot agents do all analysis directly by reading source files. Distributed as an npm package with an installer that copies agents + skills into `.github/`.
 
 ## Memory Bank Protocol
 
@@ -23,40 +25,57 @@ This is **CodeFlow Map**, a portable Copilot skill (TypeScript). It analyzes cod
 
 ## Architecture Rules
 
-- Type: Copilot Skill (npm package), TypeScript, bundled with esbuild
-- Core engine: `src/core/` — fully portable, zero vscode dependency
-- CLI entry: `src/cli.ts` — `npx codeflow-map analyze .`
-- Agents: `agents/*.md` — Copilot-compatible agent definitions with YAML frontmatter
-- Commands: `commands/codeflow/*.md` — slash command prompts
-- Installer: `bin/install.js` — copies agents/commands into project or global Copilot config
+- Type: Pure Copilot Skill (npm package) — no CLI, no TypeScript engine
+- Agents: `agents/*.agent.md` — Copilot-compatible agent definitions with GSD-style YAML frontmatter and XML sections
+- Skills: `skills/<name>/SKILL.md` — workflow skills with progressive loading
+- Installer: `bin/install.js` — copies agents and skills into project or global `.github/`
 - Output: `.copilot-map/` folder at target project root
-- Memory backend: SQLite + .md hybrid (Phase 3)
-- Parsing: ts-morph for TS/JS, regex fallback for other languages
-- Call-chain: full recursive until leaf functions
-- Log detection: standard logging patterns + auto-discover project-local logger utilities
-- Incremental: file-hash based, skip unchanged files on re-run
+- Planning artifacts: `.copilot-map/planning/` — PROJECT.md, REQUIREMENTS.md, ROADMAP.md, STATE.md, per-phase CONTEXT/PLAN/SUMMARY/VERIFICATION
+- Session handoff: `.continue-here.md` — pause/resume state for cross-session continuity
 
-## Code Style
+## Workflow Skills
 
-- TypeScript strict mode
-- Use async/await, no callbacks
-- Prefer functional patterns for data transforms, classes for stateful services
-- No `any` types — use `unknown` + type guards at boundaries
-- Error handling only at system boundaries (file I/O, parsing)
+| Skill | Purpose | Sub-agents |
+|-------|---------|------------|
+| `codeflow-init` | Project initialization → requirements → roadmap | @codeflow-analyzer |
+| `codeflow-discuss` | Phase discussion → locked decisions → CONTEXT.md | None |
+| `codeflow-plan` | Phase planning → wave-based task breakdown | @codeflow-planner |
+| `codeflow-execute` | Phase execution → fresh context per wave | @codeflow-executor (×N) |
+| `codeflow-verify` | Phase verification → 4-level artifact checks | @codeflow-verifier |
+| `codeflow-autonomous` | Full loop: discuss→plan→execute→verify per phase | All of the above |
+| `codeflow-pause` | Save work state to `.continue-here.md` | None |
+| `codeflow-resume` | Restore context from handoff file | Routes to appropriate agent |
+
+### Sub-Agent Orchestration Pattern
+
+Key to handling large codebases without context degradation:
+- **Orchestrator stays lean (~15% context)** — reads only STATE.md, ROADMAP.md, frontmatter
+- **Each sub-agent gets 100% fresh context** — no accumulated conversation garbage
+- **Wave-based parallelization** — independent tasks run in parallel, dependent tasks sequential
+- **File paths, not content** — orchestrator passes paths, sub-agents read from disk
+
+## Agents
+
+| Agent | Role |
+|-------|------|
+| `codeflow-analyzer` | Reads source files directly, builds code flow maps, writes `.copilot-map/` output |
+| `codeflow-navigator` | Answers questions about code flows using `.copilot-map/` data |
+| `codeflow-debugger` | Traces bugs from log output back to source code |
+| `codeflow-knowledge` | Queries code maps for architecture questions |
+| `codeflow-updater` | Incrementally refreshes maps after file changes (spawns @codeflow-analyzer) |
+| `codeflow-planner` | Creates implementation plans with wave-based parallelization |
+| `codeflow-executor` | Executes plans with per-task commits and deviation handling |
+| `codeflow-verifier` | 4-level artifact verification (Exists → Substantive → Wired → Data flows) |
 
 ## Build & Test
 
-- `npm run compile` — bundle CLI with esbuild
-- `npm run build` — compile + type declarations
-- `npm run watch` — build in watch mode
-- `npm run test` — run tests
-- `node dist/cli.js analyze <dir>` — test analysis
+No build step required — this is a pure Copilot skill package (markdown files only).
+
+- `node bin/install.js install` — install agents + skills to current project's `.github/`
+- `node bin/install.js install --global` — install globally to `~/.github/`
 
 ## Conventions
 
-- Parser implementations go in `src/core/parsers/<language>.ts`
-- Each parser implements a common `ILanguageParser` interface
-- Output emitters go in `src/core/emitters/`
-- Keep log pattern definitions in `src/core/patterns/` as data, not hardcoded in logic
-- Agent files use YAML frontmatter: name, description, tools
-- Commands use YAML frontmatter: name, description
+- Agent files: `agents/<name>.agent.md` with YAML frontmatter (description, tools, model)
+- Skill files: `skills/<name>/SKILL.md` with YAML frontmatter (name, description, argument-hint)
+- Planning artifacts: `.copilot-map/planning/` with structured markdown
