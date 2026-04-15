@@ -26,6 +26,7 @@ const AGENTS = [
     'codeflow-planner.agent.md',
     'codeflow-executor.agent.md',
     'codeflow-verifier.agent.md',
+    'codeflow-feature.agent.md',
 ];
 
 const SKILLS = [
@@ -37,6 +38,11 @@ const SKILLS = [
     'codeflow-autonomous',
     'codeflow-pause',
     'codeflow-resume',
+    'codeflow-feature',
+];
+
+const INSTRUCTIONS = [
+    'codeflow-map.instructions.md',
 ];
 
 function findPackageRoot() {
@@ -103,6 +109,19 @@ function installLocal(projectDir) {
         }
     }
 
+    // Install instructions into .github/instructions/
+    const instrDir = path.join(copilotDir, 'instructions');
+    ensureDir(instrDir);
+
+    for (const instr of INSTRUCTIONS) {
+        const src = path.join(packageRoot, 'instructions', instr);
+        const dest = path.join(instrDir, instr);
+        if (fs.existsSync(src)) {
+            copyFile(src, dest);
+            console.log(`  Installed instructions: ${instr}`);
+        }
+    }
+
     // Ensure .copilot-map is in .gitignore
     const gitignorePath = path.join(projectDir, '.gitignore');
     if (fs.existsSync(gitignorePath)) {
@@ -144,13 +163,38 @@ function installGlobal() {
         }
     }
 
+    // Install instructions into ~/.github/instructions/
+    const instrDir = path.join(globalGithub, 'instructions');
+    ensureDir(instrDir);
+
+    for (const instr of INSTRUCTIONS) {
+        const src = path.join(packageRoot, 'instructions', instr);
+        const dest = path.join(instrDir, instr);
+        if (fs.existsSync(src)) {
+            copyFile(src, dest);
+            console.log(`  Installed instructions: ${instr}`);
+        }
+    }
+
     console.log(`\nInstalled globally to ${globalGithub}`);
 }
 
 function main() {
     const args = process.argv.slice(2);
 
-    // Handle when called as `codeflow-map install`
+    // Help
+    if (args.includes('--help') || args.includes('-h')) {
+        console.log('CodeFlow Map — Copilot Skill Installer\n');
+        console.log('Usage:');
+        console.log('  codeflow-map install           Install to current project (.github/)');
+        console.log('  codeflow-map install --global   Install to ~/.github/ (all projects)');
+        console.log('\nOptions:');
+        console.log('  --global, -g   Install globally to ~/.github/');
+        console.log('  --help, -h     Show this help');
+        process.exit(0);
+    }
+
+    // Handle when called as `codeflow-map install` or just `codeflow-map`
     const installIdx = args.indexOf('install');
     const flags = installIdx >= 0 ? args.slice(installIdx + 1) : args;
 
@@ -163,13 +207,15 @@ function main() {
         installGlobal();
     } else {
         const projectDir = process.cwd();
-        console.log(`Installing locally to ${projectDir}...\n`);
+        console.log(`Installing to ${projectDir}...\n`);
         installLocal(projectDir);
     }
 
-    console.log('\nDone! CodeFlow Map is now available as a Copilot skill.');
-    console.log('Use @codeflow-analyzer in Copilot Chat to analyze your codebase.');
-    console.log('Use /codeflow-init to start a structured development workflow.');
+    console.log('\nDone! CodeFlow Map agents and skills are now available in Copilot.');
+    console.log('\nNext steps:');
+    console.log('  @codeflow-analyzer   Analyze your codebase');
+    console.log('  /codeflow-init       Start a structured development workflow');
+    console.log('  /codeflow-feature    Add a feature to an existing codebase');
 }
 
 main();

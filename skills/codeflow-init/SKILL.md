@@ -19,13 +19,19 @@ Initialize a new project for structured development with CodeFlow Map.
 
 If `.copilot-map/index.md` exists, read it first — the code flow map tells you the existing architecture, entry points, and module structure. Focus questions on **what's being added**, not what already exists.
 
-Ask targeted questions until you can describe the project back to the user:
+Ask adaptive questions based on what you already know. If the codebase exists, analyze it first — don't ask what you can infer. Only ask what you **can't** determine from code:
 
-1. **What are you building?** — Core purpose and problem being solved
-2. **Tech stack** — Languages, frameworks, runtime, infrastructure
-3. **Scope** — What's v1 vs later? What's explicitly out of scope?
-4. **Architecture** — Monolith, microservices, CLI, library, API, full-stack?
-5. **Constraints** — Performance targets, compatibility, accessibility, security
+1. **Goal** — What problem does this solve, or what's changing? (For existing codebases: "What are you adding/improving?" not "What are you building?")
+2. **Tech stack** — Only ask if no code exists yet. Otherwise, confirm what you detected: "I see TypeScript + Express. Anything else planned?"
+3. **Scope** — What's the boundary? What's v1 vs later? What's explicitly excluded?
+4. **Architecture** — Only ask if ambiguous from code. For existing projects, confirm: "Current structure is [X]. Staying with that, or restructuring?"
+5. **Constraints** — Performance, compatibility, security — only ask if relevant to the project type
+
+**Rules:**
+- Skip questions you can answer from `.copilot-map/index.md` or existing code
+- For brownfield projects, focus on **what's new**, not what already exists
+- Present your understanding and let the user correct, rather than interrogating from scratch
+- If `--auto` flag: skip all questions, infer everything from codebase analysis
 
 Confirm your understanding before proceeding.
 

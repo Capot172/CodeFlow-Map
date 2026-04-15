@@ -10,6 +10,7 @@
     "files": [
         "agents/",
         "skills/",
+        "instructions/",
         "bin/",
         "README.md"
     ],

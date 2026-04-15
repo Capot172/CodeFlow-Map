@@ -101,24 +101,92 @@ entryPoint → fn1 → fn2 → fn3
 }
 ```
 
-## Step 5: Generate Copilot instructions
+## Step 5: Generate log mapping roadmap
 
-Write `.github/instructions/codeflow-map.instructions.md` with YAML frontmatter:
-```yaml
----
-applyTo: "**"
-description: "Auto-generated project code map..."
----
+After analysis, create `.copilot-map/planning/ROADMAP.md` with a plan for log coverage improvement:
+
+```markdown
+# Log Mapping Roadmap
+
+> Generated: {ISO timestamp}
+> Based on analysis of {F} files, {M} functions, {L} log statements
+
+## Current Log Coverage
+
+| Module | Functions | With Logs | Coverage | Gap |
+|--------|-----------|-----------|----------|-----|
+| {module} | {N} | {N} | {%} | {N missing} |
+
+## Phase 1: Critical Path Logging
+- Goal: Ensure all entry points and error handlers have log statements
+- Targets:
+  - Entry points without any logging: {list}
+  - Error/catch blocks without logging: {list}
+  - Functions with >5 calls but no logs: {list}
+
+## Phase 2: Flow Traceability
+- Goal: Every major call chain should be traceable via logs
+- Targets:
+  - Flows with <30% log coverage: {list}
+  - Cross-module calls without logging on either side: {list}
+
+## Phase 3: Observability Gaps
+- Goal: Fill remaining gaps for production debugging
+- Targets:
+  - Leaf functions handling external I/O without logging: {list}
+  - Functions with warn/error logs but no info-level context: {list}
 ```
 
-Include a compressed summary: entry points, key call chains, log coverage table.
+Also create `.copilot-map/planning/STATE.md` if it doesn't exist:
 
-## Step 6: Report results
+```markdown
+# State
+
+## Current Phase
+Phase 1: Critical Path Logging — NOT STARTED
+
+## Analysis Summary
+- Files: {F} | Functions: {M} | Flows: {N} | Logs: {L}
+- Overall log coverage: {%} of functions have at least one log statement
+- Generated: {ISO timestamp}
+
+## Session Log
+- {timestamp}: Codebase analyzed. {F} files, {M} functions, {L} logs mapped.
+```
+
+If `STATE.md` already exists, append a new session log entry instead of overwriting.
+
+## Step 6: Update Copilot instructions
+
+If `.github/instructions/codeflow-map.instructions.md` exists (installed by `codeflow-map install`), update it with analysis results:
+
+Append after the static content:
+```markdown
+## Analysis Results
+
+> Last analyzed: {ISO timestamp}
+
+### Entry Points
+{list top entry points with call depth}
+
+### Key Call Chains
+{top 5-10 most important flows}
+
+### Log Coverage
+| File | Functions w/ Logs | Total Logs |
+|---|---|---|
+```
+
+This keeps the static instructions intact while adding project-specific context that Copilot auto-loads.
+
+## Step 7: Report results
 
 Show the user:
 - Total flows, functions, files, logs indexed
 - Top entry points with call density
+- Log coverage summary (overall % and worst modules)
 - Any files that failed to parse
+- Suggest: "Run `/codeflow-plan 1` to plan log coverage improvements, or `/codeflow-feature` to add specific logging."
 
 ## Quick Mode
 
@@ -126,6 +194,6 @@ For projects with ≤5 source files, parse all in one pass. For larger projects,
 
 ## Session State
 
-If `.copilot-map/STATE.md` exists, read it first to understand prior analysis state.
+If `.copilot-map/planning/STATE.md` exists, read it first to understand prior analysis state.
 After running, update STATE.md with timestamp, summary statistics, and any files that failed.
 </process>
